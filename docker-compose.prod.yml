@@ -95,8 +95,8 @@ services:
     networks:
       - lakehouse-internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8181/v1/config"]
-      interval: 15s
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8181 && printf 'GET /v1/config HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 10s
       timeout: 5s
       retries: 5
     deploy:
@@ -125,8 +125,8 @@ services:
     networks:
       - lakehouse-internal
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8080/v1/info"]
-      interval: 20s
+      test: ["CMD", "/usr/lib/trino/bin/health-check"]
+      interval: 15s
       timeout: 5s
       retries: 5
       start_period: 30s
