@@ -6,21 +6,24 @@
 project_name = "ecommerce-telemetry-lakehouse"
 git_branch   = "main"
 
+# Existing Shared-Services MinIO S3 API endpoint (port 9000 / S3 API domain, NOT Console port 9001)
+minio_endpoint    = "https://s3.example.com"
+minio_access_key  = "lakehouse_app"
+minio_secret_key  = "replace_with_your_existing_minio_secret_key"
+minio_ssl_enabled = true
+minio_bucket      = "ecommerce-lakehouse"
+
 # Optional Traefik domains (leave empty to keep internal-only).
 # For custom domains with TLS: keep https_enabled = true and certificate_type = "letsencrypt".
 # For free *.sslip.io domains: set https_enabled = false and certificate_type = "none".
-dagster_domain       = ""
-trino_domain         = ""
-minio_console_domain = ""
-https_enabled        = true
-certificate_type     = "letsencrypt"
+dagster_domain   = ""
+trino_domain     = ""
+https_enabled    = true
+certificate_type = "letsencrypt"
 
 # Spark worker sizing
 spark_worker_memory = "4G"
 spark_worker_cores  = "3"
 
-# Leave secret variables unset/commented to auto-generate strong secrets via random_password,
-# or supply explicit values via TF_VAR_* environment variables.
-# minio_root_password = ""
-# minio_secret_key    = ""
-# postgres_password   = ""
+# Leave postgres_password unset to auto-generate securely via random_password.
+# postgres_password = ""

@@ -1,7 +1,7 @@
 .PHONY: help install build up up-mlops up-prod down logs \
         download-all download-remainders download-month \
         ingest ingest-all sessionize dbt-deps dbt-build dbt-test dbt-docs \
-        train-ml eval-oot maintain lint format sql-lint test quality \
+        train-ml eval-oot maintain register-bronze lint format sql-lint test quality \
         tf-init tf-fmt tf-validate tf-plan pipeline
 
 MONTH ?= 2019-Dec
@@ -93,6 +93,11 @@ eval-oot:
 
 maintain:
 	uv run python -m src.maintenance.iceberg_maintenance
+
+register-bronze:
+	uv run python -m src.maintenance.register_existing_table \
+		--table-name lakehouse.bronze_events \
+		--table-location $${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}/bronze_events
 
 # --- Code Quality & Testing --------------------------------------------------
 lint:

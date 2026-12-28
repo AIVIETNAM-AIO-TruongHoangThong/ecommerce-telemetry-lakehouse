@@ -1,17 +1,21 @@
 # ==============================================================================
 # Production Container Deployment Stack (AWS Well-Architected Framework)
-# - Security: Internal-only database/catalog/storage ports; least-privilege MinIO keys.
+# - Shared Storage Pattern: Connects to an existing external MinIO / S3 endpoint
+#   by default (enable local bundled MinIO via `--profile bundled-minio`).
+# - Security: Internal-only database/catalog/compute ports; least-privilege S3 keys.
 # - Reliability: Healthchecks, restart policies, isolated logical DBs.
 # - Cost Optimization: Right-sized container resource limits; optional MLflow profile.
 # ==============================================================================
 
 services:
+  # Optional bundled MinIO (disabled by default when using a shared/external MinIO or S3)
   minio:
     image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    profiles: ["bundled-minio"]
     restart: unless-stopped
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_minio_root}
     command: server /data --console-address ":9001"
     volumes:
       - minio_data:/data
@@ -30,15 +34,16 @@ services:
 
   minio-init:
     image: minio/mc:RELEASE.2024-10-08T09-37-26Z
+    profiles: ["bundled-minio"]
     depends_on:
       minio:
         condition: service_healthy
     environment:
       MINIO_ENDPOINT: http://minio:9000
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?MINIO_ROOT_USER is required}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change_me_minio_root}
       MINIO_BUCKET: ${MINIO_BUCKET:-ecommerce-lakehouse}
-      MINIO_APP_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_APP_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       MINIO_APP_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
     volumes:
       - ./docker/minio/init-minio.sh:/init-minio.sh:ro
@@ -75,18 +80,16 @@ services:
     depends_on:
       catalog-db:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     environment:
       CATALOG_WAREHOUSE: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
       CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
-      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_ENDPOINT: ${MINIO_ENDPOINT:?MINIO_ENDPOINT is required}
       CATALOG_S3_PATH__STYLE__ACCESS: "true"
       CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
       CATALOG_URI: jdbc:postgresql://catalog-db:5432/iceberg_catalog
       CATALOG_JDBC_USER: ${POSTGRES_USER:-postgres}
       CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
       AWS_REGION: ${AWS_REGION:-us-east-1}
     networks:
@@ -113,10 +116,12 @@ services:
     environment:
       ICEBERG_REST_URI: http://iceberg-rest:8181
       MINIO_WAREHOUSE_PATH: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?MINIO_ENDPOINT is required}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
       AWS_REGION: ${AWS_REGION:-us-east-1}
+    expose:
+      - "8080"
     networks:
       - lakehouse-internal
     healthcheck:
@@ -186,13 +191,14 @@ services:
       spark-master:
         condition: service_healthy
     environment:
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?MINIO_ENDPOINT is required}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
       MINIO_BUCKET: ${MINIO_BUCKET:-ecommerce-lakehouse}
       MINIO_WAREHOUSE_PATH: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
       MINIO_DLQ_PATH: ${MINIO_DLQ_PATH:-s3a://ecommerce-lakehouse/dlq}
       MINIO_MODELS_PATH: ${MINIO_MODELS_PATH:-s3a://ecommerce-lakehouse/models}
+      MINIO_SSL_ENABLED: ${MINIO_SSL_ENABLED:-true}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       ICEBERG_REST_URI: http://iceberg-rest:8181
       SPARK_MASTER_URL: spark://spark-master:7077
@@ -201,6 +207,7 @@ services:
       TRINO_USER: ${TRINO_USER:-dbt_runner}
       DBT_TARGET: prod
       LOG_FORMAT: json
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DAGSTER_HOME: /app/dagster_home
     expose:
       - "3000"
@@ -224,13 +231,14 @@ services:
       dagster-webserver:
         condition: service_started
     environment:
-      MINIO_ENDPOINT: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:?MINIO_ENDPOINT is required}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
       MINIO_BUCKET: ${MINIO_BUCKET:-ecommerce-lakehouse}
       MINIO_WAREHOUSE_PATH: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
       MINIO_DLQ_PATH: ${MINIO_DLQ_PATH:-s3a://ecommerce-lakehouse/dlq}
       MINIO_MODELS_PATH: ${MINIO_MODELS_PATH:-s3a://ecommerce-lakehouse/models}
+      MINIO_SSL_ENABLED: ${MINIO_SSL_ENABLED:-true}
       AWS_REGION: ${AWS_REGION:-us-east-1}
       ICEBERG_REST_URI: http://iceberg-rest:8181
       SPARK_MASTER_URL: spark://spark-master:7077
@@ -239,6 +247,7 @@ services:
       TRINO_USER: ${TRINO_USER:-dbt_runner}
       DBT_TARGET: prod
       LOG_FORMAT: json
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DAGSTER_HOME: /app/dagster_home
     command: ["dagster-daemon", "run", "-m", "orchestration.dagster_project.definitions"]
     volumes:
@@ -259,12 +268,10 @@ services:
     depends_on:
       catalog-db:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     environment:
-      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:?MINIO_ACCESS_KEY is required}
       AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
-      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      MLFLOW_S3_ENDPOINT_URL: ${MINIO_ENDPOINT:?MINIO_ENDPOINT is required}
     command: >
       mlflow server
       --host 0.0.0.0

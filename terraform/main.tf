@@ -1,16 +1,7 @@
 # ------------------------------------------------------------------------------
-# Auto-generated cryptographically strong secrets when not explicitly supplied
+# Auto-generated Postgres metadata password when not explicitly supplied
+# (MinIO credentials come from your existing Shared-Services MinIO instance)
 # ------------------------------------------------------------------------------
-resource "random_password" "minio_root" {
-  length  = 24
-  special = false
-}
-
-resource "random_password" "minio_app_secret" {
-  length  = 32
-  special = false
-}
-
 resource "random_password" "postgres" {
   length  = 24
   special = false
@@ -18,10 +9,10 @@ resource "random_password" "postgres" {
 
 locals {
   compose_env = {
-    MINIO_ROOT_USER      = var.minio_root_user
-    MINIO_ROOT_PASSWORD  = coalesce(var.minio_root_password, random_password.minio_root.result)
+    MINIO_ENDPOINT       = var.minio_endpoint
     MINIO_ACCESS_KEY     = var.minio_access_key
-    MINIO_SECRET_KEY     = coalesce(var.minio_secret_key, random_password.minio_app_secret.result)
+    MINIO_SECRET_KEY     = var.minio_secret_key
+    MINIO_SSL_ENABLED    = tostring(var.minio_ssl_enabled)
     MINIO_BUCKET         = var.minio_bucket
     MINIO_WAREHOUSE_PATH = "s3a://${var.minio_bucket}/iceberg"
     MINIO_DLQ_PATH       = "s3a://${var.minio_bucket}/dlq"
@@ -38,7 +29,7 @@ locals {
 }
 
 # ------------------------------------------------------------------------------
-# Dokploy Project & Production Lakehouse Compose Stack
+# Dokploy Project & Production Lakehouse Compose Stack (External Shared MinIO)
 # ------------------------------------------------------------------------------
 resource "dokploy_project" "this" {
   name        = var.project_name
@@ -93,18 +84,6 @@ resource "dokploy_domain" "trino" {
   enabled              = true
 }
 
-resource "dokploy_domain" "minio_console" {
-  count                = var.minio_console_domain != "" ? 1 : 0
-  compose_id           = dokploy_compose.stack.id
-  service_name         = "minio"
-  host                 = var.minio_console_domain
-  port                 = 9001
-  https                = var.https_enabled
-  certificate_type     = var.https_enabled ? var.certificate_type : "none"
-  custom_cert_resolver = var.certificate_type == "custom" ? var.custom_cert_resolver : null
-  enabled              = true
-}
-
 # ------------------------------------------------------------------------------
 # Triggered Deployment (Dokploy requires redeploy to apply Compose Traefik labels)
 # ------------------------------------------------------------------------------
@@ -114,19 +93,17 @@ resource "dokploy_deployment" "stack_deploy" {
   timeout    = var.deploy_timeout
 
   triggers = {
-    git_branch           = var.git_branch
-    compose_path         = var.compose_path
-    env_hash             = sha256(jsonencode(local.compose_env))
-    dagster_domain       = var.dagster_domain
-    trino_domain         = var.trino_domain
-    minio_console_domain = var.minio_console_domain
-    https_enabled        = tostring(var.https_enabled)
-    cert_type            = var.certificate_type
+    git_branch     = var.git_branch
+    compose_path   = var.compose_path
+    env_hash       = sha256(jsonencode(local.compose_env))
+    dagster_domain = var.dagster_domain
+    trino_domain   = var.trino_domain
+    https_enabled  = tostring(var.https_enabled)
+    cert_type      = var.certificate_type
   }
 
   depends_on = [
     dokploy_domain.dagster,
     dokploy_domain.trino,
-    dokploy_domain.minio_console,
   ]
 }

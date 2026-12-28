@@ -7,7 +7,7 @@ variable "project_name" {
 variable "project_description" {
   description = "Human-readable description for the Dokploy project."
   type        = string
-  default     = "Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine (PySpark, Iceberg REST, MinIO, Trino, dbt, Dagster, Spark MLlib)"
+  default     = "Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine (PySpark, Iceberg REST, Shared MinIO, Trino, dbt, Dagster, Spark MLlib)"
 }
 
 variable "git_repository_url" {
@@ -63,12 +63,6 @@ variable "trino_domain" {
   default     = ""
 }
 
-variable "minio_console_domain" {
-  description = "Optional hostname routed via Traefik to MinIO Console (port 9001). Leave empty to keep MinIO internal-only."
-  type        = string
-  default     = ""
-}
-
 variable "https_enabled" {
   description = "Enable HTTPS via Traefik. Set to false when using free *.sslip.io HTTP-only domains."
   type        = bool
@@ -92,34 +86,31 @@ variable "custom_cert_resolver" {
   default     = null
 }
 
-variable "minio_root_user" {
-  description = "MinIO root administrator username (used for initial bucket/policy setup)."
+variable "minio_endpoint" {
+  description = "Existing Shared-Services MinIO S3 API endpoint URL (e.g. https://s3.example.com or internal http://minio:9000)."
   type        = string
-  default     = "minioadmin"
-}
-
-variable "minio_root_password" {
-  description = "MinIO root administrator password. Auto-generated securely if left null."
-  type        = string
-  default     = null
-  sensitive   = true
 }
 
 variable "minio_access_key" {
-  description = "Least-privilege MinIO application access key used by Spark, Iceberg REST, and Trino."
+  description = "Access key for the existing Shared-Services MinIO instance (use a scoped lakehouse service account)."
   type        = string
-  default     = "lakehouse_app"
-}
-
-variable "minio_secret_key" {
-  description = "Least-privilege MinIO application secret key. Auto-generated securely if left null."
-  type        = string
-  default     = null
   sensitive   = true
 }
 
+variable "minio_secret_key" {
+  description = "Secret key for the existing Shared-Services MinIO instance."
+  type        = string
+  sensitive   = true
+}
+
+variable "minio_ssl_enabled" {
+  description = "Enable TLS when connecting to MINIO_ENDPOINT (true for https:// endpoints)."
+  type        = bool
+  default     = true
+}
+
 variable "minio_bucket" {
-  description = "MinIO bucket name for Iceberg warehouse, DLQ, and ML models."
+  description = "Existing MinIO bucket name holding Iceberg tables, DLQ, and ML models."
   type        = string
   default     = "ecommerce-lakehouse"
 }
@@ -168,7 +159,7 @@ variable "log_level" {
 }
 
 variable "delete_volumes_on_destroy" {
-  description = "Keep false in production to protect MinIO Iceberg warehouse and Postgres metadata volumes."
+  description = "Keep false in production to protect PostgreSQL catalog metadata and Dagster volumes."
   type        = bool
   default     = false
 }

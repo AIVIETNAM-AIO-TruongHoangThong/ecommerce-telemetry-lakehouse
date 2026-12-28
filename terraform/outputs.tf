@@ -30,12 +30,3 @@ output "trino_url" {
     : null
   )
 }
-
-output "minio_console_url" {
-  description = "Public MinIO Console URL (if minio_console_domain was configured)."
-  value = (
-    var.minio_console_domain != ""
-    ? "${var.https_enabled ? "https" : "http"}://${var.minio_console_domain}"
-    : null
-  )
-}
