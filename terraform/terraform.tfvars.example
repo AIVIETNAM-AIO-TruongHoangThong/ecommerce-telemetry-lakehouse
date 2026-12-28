@@ -14,6 +14,7 @@ minio_ssl_enabled = true
 minio_bucket      = "ecommerce-lakehouse"
 
 # Optional Traefik domains (leave empty to keep internal-only).
+# Recommended project-prefixed naming: "<project>-<service>.example.com" (e.g. "lakehouse-dagster.example.com").
 # For custom domains with TLS: keep https_enabled = true and certificate_type = "letsencrypt".
 # For free *.sslip.io domains: set https_enabled = false and certificate_type = "none".
 dagster_domain   = ""

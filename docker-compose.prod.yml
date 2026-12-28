@@ -202,6 +202,7 @@ services:
       AWS_REGION: ${AWS_REGION:-us-east-1}
       ICEBERG_REST_URI: http://iceberg-rest:8181
       SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-768m}
       TRINO_HOST: trino
       TRINO_PORT: "8080"
       TRINO_USER: ${TRINO_USER:-dbt_runner}
@@ -219,7 +220,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 1536M
           cpus: "0.75"
 
   dagster-daemon:
@@ -242,6 +243,7 @@ services:
       AWS_REGION: ${AWS_REGION:-us-east-1}
       ICEBERG_REST_URI: http://iceberg-rest:8181
       SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY:-768m}
       TRINO_HOST: trino
       TRINO_PORT: "8080"
       TRINO_USER: ${TRINO_USER:-dbt_runner}
@@ -258,7 +260,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: 1536M
           cpus: "0.75"
 
   mlflow:
