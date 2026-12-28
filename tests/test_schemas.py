@@ -9,6 +9,7 @@ from pyspark.sql.types import (
     IntegerType,
     StringType,
 )
+
 from src.ingestion.schemas import RAW_EVENT_SCHEMA
 
 
@@ -21,9 +22,7 @@ class TestRawEventSchema:
         required_fields = ["event_time", "event_type", "product_id", "user_id"]
         for field_name in required_fields:
             field = RAW_EVENT_SCHEMA[field_name]
-            assert field.nullable is False, (
-                f"Field '{field_name}' should be non-nullable"
-            )
+            assert field.nullable is False, f"Field '{field_name}' should be non-nullable"
 
     def test_optional_fields_nullable(self):
         optional_fields = [

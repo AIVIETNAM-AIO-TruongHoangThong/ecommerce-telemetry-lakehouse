@@ -13,11 +13,10 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from typing import List, Optional, Tuple
 
 import click
 
-ALL_DATASET_URLS: List[str] = [
+ALL_DATASET_URLS: list[str] = [
     "https://data.rees46.com/datasets/marketplace/2019-Oct.csv.gz",
     "https://data.rees46.com/datasets/marketplace/2019-Nov.csv.gz",
     "https://data.rees46.com/datasets/marketplace/2019-Dec.csv.gz",
@@ -27,7 +26,7 @@ ALL_DATASET_URLS: List[str] = [
     "https://data.rees46.com/datasets/marketplace/2020-Apr.csv.gz",
 ]
 
-REMAINDER_URLS: List[str] = [
+REMAINDER_URLS: list[str] = [
     "https://data.rees46.com/datasets/marketplace/2019-Dec.csv.gz",
     "https://data.rees46.com/datasets/marketplace/2020-Jan.csv.gz",
     "https://data.rees46.com/datasets/marketplace/2020-Feb.csv.gz",
@@ -67,7 +66,7 @@ def verify_gzip_integrity(file_path: str) -> bool:
         return False
 
 
-def get_remote_file_size(url: str) -> Tuple[int, bool]:
+def get_remote_file_size(url: str) -> tuple[int, bool]:
     """
     Inspect remote file to determine total size and HTTP Range support.
     Returns (content_length, supports_range).
@@ -96,7 +95,7 @@ def get_remote_file_size(url: str) -> Tuple[int, bool]:
             content_length = int(resp.headers.get("Content-Length", 0))
             return content_length, False
     except Exception as e:
-        raise RuntimeError(f"Failed to inspect remote resource {url}: {e}")
+        raise RuntimeError(f"Failed to inspect remote resource {url}: {e}") from e
 
 
 def download_chunk(
@@ -150,7 +149,7 @@ def download_chunk(
             if attempt == max_retries - 1:
                 raise RuntimeError(
                     f"Failed to download chunk [{start_byte}-{end_byte}] after {max_retries} attempts: {e}"
-                )
+                ) from e
             time.sleep(1.5 * (attempt + 1))
 
 
@@ -170,9 +169,7 @@ def download_dataset(
     if os.path.exists(target_path):
         click.echo(f"Checking existing file integrity: {target_path} ...")
         if verify_gzip_integrity(target_path):
-            click.echo(
-                f"✅ File {filename} already complete and verified. Skipping download."
-            )
+            click.echo(f"✅ File {filename} already complete and verified. Skipping download.")
             return target_path
         else:
             click.echo(
@@ -232,9 +229,7 @@ def download_dataset(
     if not verify_gzip_integrity(temp_target):
         if os.path.exists(temp_target):
             os.remove(temp_target)
-        raise RuntimeError(
-            f"Gzip integrity verification failed for {filename}. Data is corrupted."
-        )
+        raise RuntimeError(f"Gzip integrity verification failed for {filename}. Data is corrupted.")
 
     # 7. Atomic finalize
     os.replace(temp_target, target_path)
@@ -290,7 +285,7 @@ def main(
     """
     CLI Entrypoint for fast dataset acquisition.
     """
-    target_urls: List[str] = []
+    target_urls: list[str] = []
 
     if download_all:
         target_urls = ALL_DATASET_URLS

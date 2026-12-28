@@ -1,57 +1,48 @@
--- models/marts/fct_events.sql
--- [Analytics Engineering: Mart Layer]
--- Materialised as: INCREMENTAL, clustered by (event_date, event_type)
---
--- Purpose: Fact table for individual e-commerce events.
---          Supports analytical queries on event frequency, funnel analysis,
---          and time-series rollups.
---
--- TODO [Fact Events]:
---   1. Select all enriched columns from {{ ref('stg_raw_events') }}.
---   2. Add event_date = DATE(event_timestamp) for partitioning/clustering.
---   3. Add category_l1, category_l2 by splitting category_code on '.'.
---   4. Implement the is_incremental() filter:
---        WHERE event_timestamp > (SELECT MAX(event_timestamp) FROM {{ this }})
---   5. Set unique_key to event_id.
-
 {{
     config(
-        materialized   = 'incremental',
-        unique_key     = 'event_id',
-        cluster_by     = ['event_date', 'event_type'],
-        on_schema_change = 'append_new_columns'
+        materialized='incremental',
+        unique_key='event_id',
+        incremental_strategy='merge',
+        on_schema_change='append_new_columns',
+        properties={
+            "format": "'PARQUET'",
+            "partitioning": "ARRAY['day(event_timestamp)']"
+        }
     )
 }}
 
+-- Gold Incremental Fact Table for Individual E-Commerce Events (Trino + Iceberg)
+
 with source as (
-
-    select * from {{ ref('stg_raw_events') }}
-
+    select stg.*
+    from {{ ref('stg_raw_events') }} as stg
     {% if is_incremental() %}
-    -- TODO [Fact Events]: Add incremental filter here
+        where
+            stg.event_timestamp > (
+                select coalesce(max(existing.event_timestamp), timestamp '1970-01-01 00:00:00')
+                from {{ this }} as existing
+            )
     {% endif %}
-
 ),
 
 enriched as (
-
     select
-        -- TODO: select and derive all required columns
-        null as event_id,
-        null as event_timestamp,
-        null as event_date,         -- derive from event_timestamp
-        null as event_type,
-        null as product_id,
-        null as category_l1,        -- first segment of category_code
-        null as category_l2,        -- second segment of category_code
-        null as brand,
-        null as price,
-        null as user_id,
-        null as user_session,
-        null as computed_session_id -- joined from Silver sessionized data
-
+        event_id,
+        event_timestamp,
+        cast(event_timestamp as date) as event_date,
+        event_type,
+        product_id,
+        category_id,
+        category_code,
+        split_part(coalesce(category_code, 'unknown'), '.', 1) as category_l1,
+        nullif(split_part(coalesce(category_code, ''), '.', 2), '') as category_l2,
+        coalesce(brand, 'unknown') as brand,
+        price,
+        user_id,
+        user_session,
+        computed_session_id,
+        event_seq_in_session
     from source
-
 )
 
 select * from enriched

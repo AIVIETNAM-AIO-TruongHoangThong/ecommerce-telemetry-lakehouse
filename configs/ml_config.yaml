@@ -1,7 +1,8 @@
 ml:
-  # Feature columns fed into VectorAssembler
   feature_columns:
     - "session_duration_sec"
+    - "hour_of_day_start"
+    - "day_of_week_start"
     - "total_events"
     - "view_count"
     - "cart_count"
@@ -12,22 +13,28 @@ ml:
     - "max_price_viewed"
 
   label_column: "is_purchased"
+  weight_column: "sample_weight"
+  oot_cutoff_partition: "2020-02"
 
-  # Train / validation split (October data)
+  # Train / validation split on pre-OOT partitions (2019-10 .. 2020-01)
   train_ratio: 0.8
   val_ratio: 0.2
   random_seed: 42
 
-  # GBTClassifier hyperparameters
+  # Stratified negative downsampling (keep 100% purchases + 15% non-purchases with inverse weight)
+  # Mitigates extreme class imbalance and reduces training footprint without degrading ranking metrics
+  negative_sample_fraction: 0.15
+
+  # GBTClassifier hyperparameters (memory-efficient distributed tree training)
   gbt:
     max_iter: 20
     max_depth: 5
+    max_bins: 32
+    subsampling_rate: 0.8
+    checkpoint_interval: 10
 
-  # RandomForestClassifier hyperparameters (alternative)
-  random_forest:
-    num_trees: 100
-    max_depth: 5
-
-  # Paths
-  model_output: "models/gbt_conversion/"
+  # Artifact & reporting paths (S3A for production, local path override supported)
+  model_output: "${MINIO_MODELS_PATH:-s3a://ecommerce-lakehouse/models}/gbt_conversion/latest"
   metrics_output: "data/metrics/oot_evaluation.json"
+  predictions_table: "lakehouse.gold_session_predictions"
+  metrics_table: "lakehouse.gold_ml_metrics"

@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17 (for PySpark 3.5.1)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --dev
+
+      - name: Run Ruff Linter
+        run: uv run ruff check src/ scripts/ tests/ orchestration/
+
+      - name: Run Ruff Format Check
+        run: uv run ruff format --check src/ scripts/ tests/ orchestration/
+
+      - name: Run SQLFluff Linter (Trino dialect)
+        run: uv run sqlfluff lint dbt_ecommerce/models/ dbt_ecommerce/tests/
+
+      - name: Run PySpark & ML Unit Tests
+        run: uv run pytest tests/ -v --cov=src
+
+      - name: Parse dbt Project
+        run: |
+          cp dbt_ecommerce/profiles.yml.template dbt_ecommerce/profiles.yml
+          uv run dbt deps --project-dir dbt_ecommerce --profiles-dir dbt_ecommerce
+          uv run dbt parse --project-dir dbt_ecommerce --profiles-dir dbt_ecommerce --target ci

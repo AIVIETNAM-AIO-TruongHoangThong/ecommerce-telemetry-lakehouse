@@ -1,18 +1,15 @@
-# profiles.yml.template
-# ---------------------
-# Copy this file to ~/.dbt/profiles.yml (or set DBT_PROFILES_DIR).
-# Configured for Trino querying Apache Iceberg catalog on MinIO.
+# dbt_ecommerce/profiles.yml.template
+# Configured for Trino querying Apache Iceberg REST Catalog on MinIO.
 
 ecommerce_trino:
-  target: dev
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
   outputs:
     dev:
       type: trino
       method: none
-      user: "{{ env_var('TRINO_USER', 'admin') }}"
-      password: "{{ env_var('TRINO_PASSWORD', '') }}"
+      user: "{{ env_var('TRINO_USER', 'dbt_runner') }}"
       host: "{{ env_var('TRINO_HOST', 'localhost') }}"
-      port: "{{ env_var('TRINO_PORT', 8080) | int }}"
+      port: "{{ env_var('TRINO_PORT', '8082') | int }}"
       database: iceberg
       schema: lakehouse
       threads: 4
@@ -20,10 +17,19 @@ ecommerce_trino:
     prod:
       type: trino
       method: none
-      user: "{{ env_var('TRINO_USER', 'admin') }}"
-      password: "{{ env_var('TRINO_PASSWORD', '') }}"
+      user: "{{ env_var('TRINO_USER', 'dbt_runner') }}"
       host: "{{ env_var('TRINO_HOST', 'trino') }}"
-      port: "{{ env_var('TRINO_PORT', 8080) | int }}"
+      port: "{{ env_var('TRINO_PORT', '8080') | int }}"
       database: iceberg
       schema: lakehouse
       threads: 8
+
+    ci:
+      type: trino
+      method: none
+      user: ci_runner
+      host: localhost
+      port: 8080
+      database: iceberg
+      schema: lakehouse
+      threads: 2

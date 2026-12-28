@@ -1,53 +1,243 @@
-version: '3.8'
-
 services:
+  minio:
+    image: minio/minio:RELEASE.2024-10-13T13-34-11Z
+    container_name: lakehouse-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+    command: server /data --console-address ":9001"
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    volumes:
+      - minio_data:/data
+    networks:
+      - lakehouse-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:RELEASE.2024-10-08T09-37-26Z
+    container_name: lakehouse-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    environment:
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?MINIO_ROOT_PASSWORD is required}
+      MINIO_BUCKET: ${MINIO_BUCKET:-ecommerce-lakehouse}
+      MINIO_APP_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_APP_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+    volumes:
+      - ./docker/minio/init-minio.sh:/init-minio.sh:ro
+    entrypoint: ["/bin/sh", "/init-minio.sh"]
+    networks:
+      - lakehouse-net
+
+  catalog-db:
+    image: postgres:16-alpine
+    container_name: lakehouse-catalog-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: postgres
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/init-databases.sh:/docker-entrypoint-initdb.d/init-databases.sh:ro
+    ports:
+      - "127.0.0.1:5433:5432"
+    networks:
+      - lakehouse-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  iceberg-rest:
+    image: tabulario/iceberg-rest:1.6.0
+    container_name: lakehouse-iceberg-rest
+    restart: unless-stopped
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      CATALOG_WAREHOUSE: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      CATALOG_S3_ENDPOINT: http://minio:9000
+      CATALOG_S3_PATH__STYLE__ACCESS: "true"
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      CATALOG_URI: jdbc:postgresql://catalog-db:5432/iceberg_catalog
+      CATALOG_JDBC_USER: ${POSTGRES_USER:-postgres}
+      CATALOG_JDBC_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    ports:
+      - "127.0.0.1:8181:8181"
+    networks:
+      - lakehouse-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8181/v1/config"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  trino:
+    build:
+      context: .
+      dockerfile: docker/trino/Dockerfile
+    container_name: lakehouse-trino
+    restart: unless-stopped
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    environment:
+      ICEBERG_REST_URI: http://iceberg-rest:8181
+      MINIO_WAREHOUSE_PATH: ${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}
+      MINIO_ENDPOINT: http://minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    ports:
+      - "127.0.0.1:8082:8080"
+    networks:
+      - lakehouse-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/v1/info"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
   spark-master:
     build:
       context: .
       dockerfile: docker/spark/Dockerfile
-    container_name: spark-master
-    environment:
-      - SPARK_MODE=master
-      - SPARK_RPC_AUTHENTICATION_ENABLED=no
-      - SPARK_RPC_ENCRYPTION_ENABLED=no
-      - SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED=no
-      - SPARK_SSL_ENABLED=no
+    container_name: lakehouse-spark-master
+    restart: unless-stopped
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master", "--host", "0.0.0.0", "--port", "7077", "--webui-port", "8080"]
     ports:
-      - "8080:8080"
-      - "7077:7077"
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:7077:7077"
     volumes:
       - ./data:/opt/spark/data
-      - ./src:/opt/spark/src
-      - ./configs:/opt/spark/configs
+      - ./src:/opt/spark/src:ro
+      - ./configs:/opt/spark/configs:ro
+    networks:
+      - lakehouse-net
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
   spark-worker:
     build:
       context: .
       dockerfile: docker/spark/Dockerfile
-    container_name: spark-worker
+    container_name: lakehouse-spark-worker
+    restart: unless-stopped
     depends_on:
-      - spark-master
-    environment:
-      - SPARK_MODE=worker
-      - SPARK_MASTER_URL=spark://spark-master:7077
-      - SPARK_WORKER_MEMORY=4G
-      - SPARK_WORKER_CORES=4
+      spark-master:
+        condition: service_healthy
+    command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.worker.Worker", "spark://spark-master:7077", "--memory", "${SPARK_WORKER_MEMORY:-4G}", "--cores", "${SPARK_WORKER_CORES:-2}"]
     volumes:
       - ./data:/opt/spark/data
-      - ./src:/opt/spark/src
-      - ./configs:/opt/spark/configs
+      - ./src:/opt/spark/src:ro
+      - ./configs:/opt/spark/configs:ro
+    networks:
+      - lakehouse-net
 
-  job-runner:
+  dagster-webserver:
     build:
       context: .
       dockerfile: docker/app/Dockerfile
-    container_name: job-runner
+    container_name: lakehouse-dagster-webserver
+    restart: unless-stopped
     depends_on:
-      - spark-master
-      - spark-worker
+      catalog-db:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_healthy
+      trino:
+        condition: service_healthy
+      spark-master:
+        condition: service_healthy
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      DAGSTER_HOME: /app/dagster_home
+      DAGSTER_POSTGRES_DB: dagster_meta
+    ports:
+      - "127.0.0.1:3001:3000"
     volumes:
-      - ./:/workspace
-    working_dir: /workspace
-    command: tail -f /dev/null
+      - ./data:/app/data
+      - dagster_home:/app/dagster_home
+    networks:
+      - lakehouse-net
+
+  dagster-daemon:
+    build:
+      context: .
+      dockerfile: docker/app/Dockerfile
+    container_name: lakehouse-dagster-daemon
+    restart: unless-stopped
+    depends_on:
+      dagster-webserver:
+        condition: service_started
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DAGSTER_HOME: /app/dagster_home
+      DAGSTER_POSTGRES_DB: dagster_meta
+    command: ["dagster-daemon", "run", "-m", "orchestration.dagster_project.definitions"]
+    volumes:
+      - ./data:/app/data
+      - dagster_home:/app/dagster_home
+    networks:
+      - lakehouse-net
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    container_name: lakehouse-mlflow
+    profiles: ["mlops"]
+    restart: unless-stopped
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    environment:
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-lakehouse_app}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:?MINIO_SECRET_KEY is required}
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@catalog-db:5432/mlflow_meta
+      --default-artifact-root s3://${MINIO_BUCKET:-ecommerce-lakehouse}/mlflow
+    ports:
+      - "127.0.0.1:5000:5000"
+    networks:
+      - lakehouse-net
+
+volumes:
+  minio_data:
+  postgres_data:
+  dagster_home:
+
+networks:
+  lakehouse-net:
+    driver: bridge

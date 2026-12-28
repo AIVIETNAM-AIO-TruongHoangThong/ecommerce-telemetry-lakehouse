@@ -1,22 +1,25 @@
 """
-ingestion/ingest_batch.py
--------------------------
-Batch Ingestion:
-- Local File: Direct Spark read -> DLQ validation -> Iceberg table append.
-- Remote URL: Download to scratch -> Spark read -> DLQ validation -> Iceberg table append -> Cleanup.
+src/ingestion/ingest_batch.py
+-----------------------------
+Well-Architected Bronze Batch Ingestion Engine:
+- Reliability: Explicit RAW_EVENT_SCHEMA, PERMISSIVE DLQ with error reasons, idempotent partition overwrite.
+- Performance: Single-pass persist when DLQ is enabled, sortWithinPartitions by event_timestamp, ZSTD Parquet.
+- Cost Optimization: Optional --cleanup-source to reclaim scratch NVMe space after successful Iceberg commit.
 """
+
+from __future__ import annotations
 
 import os
 import shutil
 import tempfile
 import urllib.request
-from typing import Tuple
 
 import click
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import TimestampType
+from pyspark.storagelevel import StorageLevel
 
+from src.common.config import load_lakehouse_config
 from src.common.logger import get_logger
 from src.common.spark_session import get_spark_session
 from src.ingestion.schemas import RAW_EVENT_SCHEMA
@@ -25,9 +28,6 @@ logger = get_logger(__name__)
 
 
 def download_file_ephemeral(url: str, target_dir: str) -> str:
-    """
-    Download a remote file into a temporary scratch directory.
-    """
     filename = os.path.basename(url)
     local_path = os.path.join(target_dir, filename)
     logger.info(f"Downloading {url} -> {local_path}")
@@ -35,13 +35,7 @@ def download_file_ephemeral(url: str, target_dir: str) -> str:
     return local_path
 
 
-def resolve_source(source: str, target_dir: str) -> Tuple[str, bool]:
-    """
-    Resolve data source path.
-    - If remote URL: download to temporary directory (marked for cleanup).
-    - If local file path: use existing file directly.
-    Returns: (file_path, is_ephemeral)
-    """
+def resolve_source(source: str, target_dir: str) -> tuple[str, bool]:
     if source.startswith(("http://", "https://")):
         local_path = download_file_ephemeral(source, target_dir)
         return local_path, True
@@ -57,9 +51,6 @@ def resolve_source(source: str, target_dir: str) -> Tuple[str, bool]:
 
 
 def read_raw_stream(spark: SparkSession, file_path: str) -> DataFrame:
-    """
-    Read raw CSV.GZ using explicit schema in PERMISSIVE mode.
-    """
     return (
         spark.read.format("csv")
         .option("header", "true")
@@ -70,85 +61,110 @@ def read_raw_stream(spark: SparkSession, file_path: str) -> DataFrame:
     )
 
 
-def split_clean_and_dlq(df: DataFrame) -> Tuple[DataFrame, DataFrame]:
+def split_clean_and_dlq(df: DataFrame) -> tuple[DataFrame, DataFrame]:
     """
-    Split records into clean dataset and Dead Letter Queue (DLQ).
-    Criteria for corrupt:
-      - _corrupt_record IS NOT NULL
-      - user_id IS NULL
-      - price < 0
+    Split records into clean dataset and Dead Letter Queue (DLQ) with explicit error reasons.
     """
-    is_corrupt = (
-        F.col("_corrupt_record").isNotNull()
-        | F.col("user_id").isNull()
-        | (F.col("price") < 0)
+    error_reason = (
+        F.when(F.col("_corrupt_record").isNotNull(), F.lit("CORRUPT_CSV_RECORD"))
+        .when(F.col("user_id").isNull(), F.lit("NULL_USER_ID"))
+        .when(F.col("event_time").isNull(), F.lit("NULL_EVENT_TIME"))
+        .when(F.col("event_type").isNull(), F.lit("NULL_EVENT_TYPE"))
+        .when(F.col("price").isNotNull() & (F.col("price") < 0), F.lit("NEGATIVE_PRICE"))
     )
 
-    dlq_df = df.filter(is_corrupt)
-    clean_df = df.filter(~is_corrupt).drop("_corrupt_record")
-
+    tagged = df.withColumn("_error_reason", error_reason)
+    dlq_df = tagged.filter(F.col("_error_reason").isNotNull())
+    clean_df = tagged.filter(F.col("_error_reason").isNull()).drop(
+        "_corrupt_record", "_error_reason"
+    )
     return clean_df, dlq_df
 
 
-def enrich_and_repartition(df: DataFrame, num_partitions: int = 8) -> DataFrame:
+def enrich_and_sort(df: DataFrame, batch_tag: str, num_partitions: int | None = None) -> DataFrame:
     """
-    Parse event timestamps and repartition for balanced task execution.
-    - Format: 'yyyy-MM-dd HH:mm:ss z' -> TimestampType
-    - Repartition: 8 partitions across 4 worker cores.
+    Parse event timestamps, attach Bronze audit metadata, and optimize file layout for Iceberg.
     """
-    enriched_df = df.withColumn(
-        "event_timestamp",
-        F.to_timestamp(F.col("event_time"), "yyyy-MM-dd HH:mm:ss z"),
-    ).drop("event_time")
+    enriched_df = (
+        df.withColumn(
+            "event_timestamp",
+            F.to_timestamp(F.col("event_time"), "yyyy-MM-dd HH:mm:ss z"),
+        )
+        .filter(F.col("event_timestamp").isNotNull())
+        .drop("event_time")
+        .withColumn("_source_batch", F.lit(batch_tag))
+        .withColumn("_ingested_at", F.current_timestamp())
+    )
 
-    return enriched_df.repartition(num_partitions)
+    if num_partitions and num_partitions > 0:
+        return enriched_df.repartitionByRange(
+            num_partitions, "event_timestamp"
+        ).sortWithinPartitions("event_timestamp")
+    return enriched_df.sortWithinPartitions("event_timestamp")
+
+
+def _qualify_table_name(table_name: str, default_catalog: str = "lakehouse") -> str:
+    parts = table_name.split(".")
+    if len(parts) == 3:
+        return table_name
+    if len(parts) == 2:
+        return f"{default_catalog}.{table_name}"
+    return f"{default_catalog}.lakehouse.{table_name}"
 
 
 def ensure_iceberg_table_exists(
-    spark: SparkSession, table_name: str, df: DataFrame
+    spark: SparkSession, table_name: str, df: DataFrame, catalog_name: str = "lakehouse"
 ) -> str:
     """
-    Create target Iceberg table partitioned by days(event_timestamp) if absent.
-    Returns the table identifier.
+    Ensure namespace and Iceberg v2 Bronze table (ZSTD, partitioned by days(event_timestamp)) exist.
     """
-    catalog_table = table_name if "." in table_name else f"lakehouse.{table_name}"
+    qualified = _qualify_table_name(table_name, catalog_name)
+    namespace = ".".join(qualified.split(".")[:-1])
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {namespace}")
 
-    if not spark.catalog.tableExists(catalog_table):
-        logger.info(f"Table {catalog_table} does not exist. Creating schema...")
+    if not spark.catalog.tableExists(qualified):
+        logger.info(f"Creating Iceberg v2 table {qualified}...")
         (
             df.limit(0)
-            .writeTo(catalog_table)
+            .writeTo(qualified)
             .tableProperty("format-version", "2")
+            .tableProperty("write.parquet.compression-codec", "zstd")
+            .tableProperty("write.metadata.delete-after-commit.enabled", "true")
             .partitionedBy(F.days("event_timestamp"))
             .create()
         )
-    return catalog_table
+    return qualified
 
 
-def write_to_iceberg(df: DataFrame, table_name: str) -> None:
+def write_to_iceberg_idempotent(df: DataFrame, qualified_table: str) -> None:
     """
-    Append clean records into target Iceberg table.
+    Idempotent Iceberg write using dynamic partition overwrite (safe for re-runs & backfills).
     """
-    catalog_table = table_name if "." in table_name else f"lakehouse.{table_name}"
-    logger.info(f"Writing records to Iceberg table: {catalog_table}")
-    df.writeTo(catalog_table).append()
+    logger.info(f"Committing idempotent partition overwrite to Iceberg table: {qualified_table}")
+    df.writeTo(qualified_table).overwritePartitions()
 
 
-def write_to_dlq(df: DataFrame, dlq_dir: str, batch_tag: str) -> None:
+def write_to_dlq(df: DataFrame, dlq_dir: str, batch_tag: str) -> int:
     """
-    Write quarantined malformed records to MinIO S3A DLQ as Snappy Parquet.
+    Write quarantined malformed records to MinIO S3A DLQ as ZSTD Parquet (idempotent per batch).
     """
     dlq_target = f"{dlq_dir.rstrip('/')}/batch={batch_tag}"
-    logger.warning(f"Routing malformed records to DLQ: {dlq_target}")
-    (
-        df.write.format("parquet")
-        .option("compression", "snappy")
-        .mode("append")
-        .save(dlq_target)
-    )
+    count = df.count()
+    if count > 0:
+        logger.warning(f"Routing {count} malformed records to DLQ: {dlq_target}")
+        (
+            df.withColumn("_quarantined_at", F.current_timestamp())
+            .write.format("parquet")
+            .option("compression", "zstd")
+            .mode("overwrite")
+            .save(dlq_target)
+        )
+    else:
+        logger.info(f"Zero malformed records detected for batch={batch_tag}")
+    return count
 
 
-@click.command(help="Batch Ingestion Engine for Lakehouse Events.")
+@click.command(help="Idempotent Bronze Batch Ingestion Engine for Apache Iceberg Lakehouse.")
 @click.option(
     "-s",
     "--source",
@@ -156,80 +172,106 @@ def write_to_dlq(df: DataFrame, dlq_dir: str, batch_tag: str) -> None:
     "sources",
     multiple=True,
     required=True,
-    help="Remote URL(s) or local file path(s) to .csv.gz files. Can be passed multiple times.",
+    help="Remote URL(s) or local file path(s) to .csv.gz files.",
 )
 @click.option(
     "--table-name",
-    default="lakehouse.bronze_events",
-    show_default=True,
-    help="Target Iceberg table identifier.",
+    default=None,
+    help="Target Iceberg table identifier (default from lakehouse_config.yaml).",
 )
 @click.option(
     "--warehouse-path",
-    default="s3a://ecommerce-lakehouse/iceberg",
-    show_default=True,
-    help="MinIO S3A Iceberg warehouse root.",
+    default=None,
+    help="MinIO S3A Iceberg warehouse root (default from lakehouse_config.yaml).",
 )
 @click.option(
     "--dlq-dir",
-    default="s3a://ecommerce-lakehouse/dlq",
-    show_default=True,
-    help="MinIO S3A Dead Letter Queue directory.",
+    default=None,
+    help="MinIO S3A Dead Letter Queue directory (default from lakehouse_config.yaml).",
 )
 @click.option(
     "--enable-dlq",
     is_flag=True,
+    default=True,
+    show_default=True,
+    help="Quarantine invalid records to DLQ directory (single-pass cached).",
+)
+@click.option(
+    "--cleanup-source",
+    is_flag=True,
     default=False,
-    help="Quarantine invalid records to DLQ directory (requires extra pass).",
+    help="Delete local scratch file after successful Iceberg commit (Cost Optimization).",
+)
+@click.option(
+    "--partitions",
+    default=8,
+    type=int,
+    show_default=True,
+    help="Target output partitions per batch.",
 )
 def run(
-    sources: tuple, table_name: str, warehouse_path: str, dlq_dir: str, enable_dlq: bool
+    sources: tuple[str, ...],
+    table_name: str | None,
+    warehouse_path: str | None,
+    dlq_dir: str | None,
+    enable_dlq: bool,
+    cleanup_source: bool,
+    partitions: int,
 ) -> None:
-    """
-    Batch Ingestion Entry Point.
-    """
-    logger.info(f"Starting ingestion for {len(sources)} source(s)")
-    spark = get_spark_session(warehouse_path=warehouse_path)
+    lh_cfg = load_lakehouse_config()
+    resolved_table = table_name or lh_cfg.get("tables", {}).get(
+        "bronze_events", "lakehouse.bronze_events"
+    )
+    resolved_warehouse = warehouse_path or lh_cfg.get("storage", {}).get("warehouse_path")
+    resolved_dlq = dlq_dir or lh_cfg.get("storage", {}).get(
+        "dlq_path", "s3a://ecommerce-lakehouse/dlq"
+    )
+    catalog_name = lh_cfg.get("catalog", {}).get("name", "lakehouse")
+
+    logger.info(f"Starting Bronze ingestion for {len(sources)} source(s) -> {resolved_table}")
+    spark = get_spark_session(
+        app_name="ecommerce-bronze-ingestion", warehouse_path=resolved_warehouse
+    )
 
     try:
         for source in sources:
             batch_tag = os.path.basename(source).replace(".", "_")
             scratch_dir = tempfile.mkdtemp(prefix="spark_scratch_")
+            is_ephemeral = False
+            local_file = ""
 
             try:
-                # 1. Resolve source (ephemeral download or local path)
                 local_file, is_ephemeral = resolve_source(source, scratch_dir)
-
-                # 2. Read raw CSV with static schema
                 raw_df = read_raw_stream(spark, local_file)
 
-                # 3. Separate clean vs corrupt
-                clean_df, dlq_df = split_clean_and_dlq(raw_df)
-
-                # 4. Optional DLQ routing
                 if enable_dlq:
-                    write_to_dlq(dlq_df, dlq_dir, batch_tag)
+                    # Single-pass read cached to disk/memory so clean + DLQ avoid re-reading gzip
+                    raw_df.persist(StorageLevel.MEMORY_AND_DISK)
 
-                # 5. Enrich timestamps and repartition
-                prepared_df = enrich_and_repartition(clean_df)
+                try:
+                    clean_df, dlq_df = split_clean_and_dlq(raw_df)
+                    if enable_dlq:
+                        write_to_dlq(dlq_df, resolved_dlq, batch_tag)
 
-                # 6. Ensure Iceberg table exists
-                catalog_table = ensure_iceberg_table_exists(
-                    spark, table_name, prepared_df
-                )
+                    prepared_df = enrich_and_sort(clean_df, batch_tag, num_partitions=partitions)
+                    qualified_table = ensure_iceberg_table_exists(
+                        spark, resolved_table, prepared_df, catalog_name=catalog_name
+                    )
+                    write_to_iceberg_idempotent(prepared_df, qualified_table)
+                    logger.info(f"Successfully committed Bronze batch: {source}")
+                finally:
+                    if enable_dlq:
+                        raw_df.unpersist()
 
-                # 7. Append clean data to Iceberg in single streaming pass
-                write_to_iceberg(prepared_df, catalog_table)
-                logger.info(f"Successfully processed batch: {source}")
+                if cleanup_source and not is_ephemeral and os.path.exists(local_file):
+                    logger.info(f"Reclaiming scratch disk space: removing {local_file}")
+                    os.remove(local_file)
 
             finally:
-                # Clean up temporary scratch directory if downloaded from URL
                 if is_ephemeral and os.path.exists(scratch_dir):
-                    logger.info(f"Cleaning up temporary directory: {scratch_dir}")
-                    shutil.rmtree(scratch_dir)
+                    shutil.rmtree(scratch_dir, ignore_errors=True)
                 elif os.path.exists(scratch_dir) and not os.listdir(scratch_dir):
                     shutil.rmtree(scratch_dir, ignore_errors=True)
-
     finally:
         spark.stop()
         logger.info("SparkSession stopped cleanly.")

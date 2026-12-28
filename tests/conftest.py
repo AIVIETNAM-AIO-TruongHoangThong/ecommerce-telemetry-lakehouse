@@ -1,41 +1,117 @@
 """
 tests/conftest.py
 -----------------
-Shared pytest fixtures for the test suite.
-
-TODO [Unit Testing]:
- - Add a local SparkSession fixture (scope='session') so tests don't
-    re-create Spark for every test function.
- - Add sample DataFrame fixtures for schema and sessionization tests.
+Shared session-scoped PySpark fixture and sample DataFrames for Lakehouse tests.
 """
 
+from __future__ import annotations
+
+import os
+import sys
+from datetime import datetime
+
 import pytest
+from pyspark.sql import Row, SparkSession
 
 
 @pytest.fixture(scope="session")
 def spark():
-    """
-    Provide a local SparkSession for unit tests.
+    # Guard against external host SPARK_HOME conflicting with virtualenv PySpark 3.5.1
+    spark_home = os.getenv("SPARK_HOME", "")
+    if spark_home and not spark_home.startswith(sys.prefix):
+        os.environ.pop("SPARK_HOME", None)
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
 
-    TODO [Unit Testing]:
-    1. Import SparkSession.
-    2. Build with master='local[2]', appName='test-suite'.
-    3. yield spark - SparkSession is reused across the whole test session.
-    4. Call spark.stop() after yield.
-    """
-    raise NotImplementedError("Implement the spark fixture.")
-    yield  # placeholder
+    session = (
+        SparkSession.builder.appName("ecommerce-lakehouse-test-suite")
+        .master("local[2]")
+        .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.ui.enabled", "false")
+        .getOrCreate()
+    )
+    session.sparkContext.setLogLevel("ERROR")
+    yield session
+    session.stop()
 
 
 @pytest.fixture()
-def sample_raw_events(spark):
+def sample_bronze_events(spark):
     """
-       Return a small DataFrame mimicking raw REES46 event records.
-
-       TODO [Unit Testing]:
-       Build a DataFrame from a hardcoded list of Row objects covering:
-    - At least 2 users.
-    - Events spanning multiple sessions (gap > 1800 s between some events).
-    - At least one purchase event and one corrupt record (null user_id).
+    Sample Bronze DataFrame with:
+    - User 100: 2 events 10 min apart (session 1), then 1 event 45 min later (session 2)
+    - User 200: 2 events 5 min apart including a purchase (session 1)
+    - Exact duplicate row for User 100 to verify deduplication
     """
-    raise NotImplementedError("Implement sample_raw_events fixture.")
+    rows = [
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 0, 0),
+            event_type="view",
+            product_id=1001,
+            category_id="2053013555631882655",
+            category_code="electronics.smartphone",
+            brand="samsung",
+            price=499.99,
+            user_id=100,
+            user_session="sess-u100-a",
+        ),
+        # Exact duplicate of first event
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 0, 0),
+            event_type="view",
+            product_id=1001,
+            category_id="2053013555631882655",
+            category_code="electronics.smartphone",
+            brand="samsung",
+            price=499.99,
+            user_id=100,
+            user_session="sess-u100-a",
+        ),
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 10, 0),
+            event_type="cart",
+            product_id=1001,
+            category_id="2053013555631882655",
+            category_code="electronics.smartphone",
+            brand="samsung",
+            price=499.99,
+            user_id=100,
+            user_session="sess-u100-a",
+        ),
+        # 45 minutes later (> 1800s timeout -> new session)
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 55, 0),
+            event_type="view",
+            product_id=1002,
+            category_id="2053013555631882655",
+            category_code="electronics.audio.headphone",
+            brand="sony",
+            price=199.50,
+            user_id=100,
+            user_session="sess-u100-b",
+        ),
+        # Second user (independent sessionization)
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 5, 0),
+            event_type="view",
+            product_id=2001,
+            category_id="2053013555631882699",
+            category_code="appliances.kitchen.coffee_machine",
+            brand="bosch",
+            price=299.00,
+            user_id=200,
+            user_session="sess-u200-a",
+        ),
+        Row(
+            event_timestamp=datetime(2019, 10, 1, 10, 10, 0),
+            event_type="purchase",
+            product_id=2001,
+            category_id="2053013555631882699",
+            category_code="appliances.kitchen.coffee_machine",
+            brand="bosch",
+            price=299.00,
+            user_id=200,
+            user_session="sess-u200-a",
+        ),
+    ]
+    return spark.createDataFrame(rows)

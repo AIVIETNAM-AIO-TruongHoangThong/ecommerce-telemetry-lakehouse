@@ -26,11 +26,17 @@ terraform/terraform.tfstate
 terraform/terraform.tfstate.backup
 terraform/*.tfvars
 
-# dbt generated artifacts
+# dbt generated artifacts (profiles.yml contains local overrides; use profiles.yml.template)
 dbt_ecommerce/target/
 dbt_ecommerce/dbt_packages/
 dbt_ecommerce/logs/
-dbt_ecommerce/profiles.yml   # contains real credentials; use profiles.yml.template
+dbt_ecommerce/profiles.yml
+dbt_ecommerce/.user.yml
+
+# Test & coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
 
 # macOS
 .DS_Store

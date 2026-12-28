@@ -1,11 +1,24 @@
 lakehouse:
   storage:
-    endpoint: "http://minio:9000"
-    access_key: "minioadmin"
-    secret_key: "minioadmin"
-    bucket: "ecommerce-lakehouse"
-    warehouse_path: "s3a://ecommerce-lakehouse/iceberg"
-    dlq_path: "s3a://ecommerce-lakehouse/dlq"
+    endpoint: "${MINIO_ENDPOINT:-http://minio:9000}"
+    bucket: "${MINIO_BUCKET:-ecommerce-lakehouse}"
+    warehouse_path: "${MINIO_WAREHOUSE_PATH:-s3a://ecommerce-lakehouse/iceberg}"
+    dlq_path: "${MINIO_DLQ_PATH:-s3a://ecommerce-lakehouse/dlq}"
+    models_path: "${MINIO_MODELS_PATH:-s3a://ecommerce-lakehouse/models}"
+    region: "${AWS_REGION:-us-east-1}"
+    ssl_enabled: "${MINIO_SSL_ENABLED:-false}"
   catalog:
-    name: "lakehouse"
-    type: "hadoop"
+    name: "${ICEBERG_CATALOG_NAME:-lakehouse}"
+    type: "${ICEBERG_CATALOG_TYPE:-rest}"
+    uri: "${ICEBERG_REST_URI:-http://iceberg-rest:8181}"
+  tables:
+    bronze_events: "lakehouse.bronze_events"
+    silver_events: "lakehouse.silver_events"
+    fct_events: "lakehouse.fct_events"
+    mart_ml_features: "lakehouse.mart_ml_features"
+    gold_session_predictions: "lakehouse.gold_session_predictions"
+    gold_ml_metrics: "lakehouse.gold_ml_metrics"
+  maintenance:
+    snapshot_retention_days: 7
+    retain_last_snapshots: 5
+    target_file_size_bytes: 134217728  # 128 MB

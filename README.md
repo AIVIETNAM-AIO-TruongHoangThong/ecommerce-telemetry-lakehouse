@@ -1,73 +1,65 @@
 # End-to-End E-Commerce Telemetry Lakehouse & Distributed ML Engine
 
-A production-grade, GitOps-ready Open Data Lakehouse and Distributed Machine Learning platform built with **PySpark 3.5.1**, **Apache Iceberg**, **MinIO (S3A)**, **Trino**, **dbt**, and **Spark MLlib**, deployed on **Dokploy** (Docker PaaS on VPS).
+Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine using **PySpark 3.5.1**, **Apache Iceberg (REST Catalog)**, **MinIO (S3A)**, **Trino**, **dbt-trino**, **Dagster**, and **Spark MLlib**, engineered against the **AWS Well-Architected Framework (6 Pillars)** and ready for GitOps deployment on **Dokploy**.
 
 ---
 
 ## 1. Architecture Overview
 
-The system ingests and processes high-throughput e-commerce clickstream telemetry (~410M+ events, 16.45 GB compressed across 7 months, Oct 2019 – Apr 2020) through an ACID-compliant Medallion Lakehouse architecture, training distributed ML models for real-time session purchase conversion scoring.
+The platform processes 410M+ clickstream telemetry events (REES46, Oct 2019 – Apr 2020) through an ACID Medallion Lakehouse with idempotent writes, Dead Letter Queue quarantine, incremental Gold feature engineering, Out-of-Time (OOT) conversion scoring, and automated Iceberg compaction.
 
 ```mermaid
 flowchart TD
-    subgraph Stage0["0. Fast Parallel Acquisition (Accelerated Downloader)"]
-        CDN["REES46 eCommerce Telemetry (.csv.gz)<br/>7 Months (Oct 2019 – Apr 2020)<br/>410M+ Events | 16.45 GB Compressed"]
-        DL["scripts/fast_download.py<br/>• 16 Parallel HTTP Range Streams/file<br/>• 30x Throughput Boost (~15 MB/s)"]
-        Scratch["Local Scratch Disk (NVMe SSD)<br/>./data/scratch/*.csv.gz"]
-        CDN --> DL --> Scratch
+    subgraph Acquire["0. Fast Parallel Acquisition"]
+        CDN["REES46 Clickstream (.csv.gz)\n410M+ Events | 7 Months"]
+        DL["scripts/fast_download.py\n16 Parallel HTTP Range Streams"]
+        CDN --> DL
     end
 
-    subgraph Stage1["1. Bronze Layer: Raw Ingestion"]
-        Ingest["PySpark Ingestion (src/ingestion/ingest_batch.py)<br/>• Schema validation (PERMISSIVE mode)<br/>• 4 CPU Cores / 8 Tasks Parallelism"]
-        DLQ["Dead Letter Queue (DLQ)<br/>s3a://ecommerce-lakehouse/dlq/"]
-        Bronze[("Iceberg Bronze Table<br/>lakehouse.bronze_events<br/>Partitioned by days(event_timestamp)")]
-        Scratch --> Ingest
-        Ingest --> Bronze
-        Ingest -.->|Malformed Records| DLQ
+    subgraph Control["Control Plane & Governance"]
+        CAT["Iceberg REST Catalog\n(PostgreSQL Backend)"]
+        DAG["Dagster Orchestrator\n(Monthly Partitioned Assets)"]
     end
 
-    subgraph Stage2["2. Silver Layer: Sessionization"]
-        Sess["PySpark Sessionizer (src/processing/transform_silver.py)<br/>• Deduplication & event ordering<br/>• Session windowing (30-min timeout)"]
-        Silver[("Iceberg Silver Table<br/>lakehouse.silver_events")]
-        Bronze --> Sess --> Silver
+    subgraph Storage["MinIO S3A Storage (Least-Privilege Keys + DLQ TTL)"]
+        BRONZE[("Iceberg Bronze\nlakehouse.bronze_events\nZSTD | days(event_timestamp)")]
+        DLQ[("Quarantine DLQ\ns3a://.../dlq/ (30d TTL)")]
+        SILVER[("Iceberg Silver\nlakehouse.silver_events\n30-min Window Sessions")]
+        GOLD[("Iceberg Gold\nfct_events & mart_ml_features")]
+        PRED[("Iceberg ML Outputs\ngold_session_predictions\ngold_ml_metrics")]
+        MODELS[("MinIO Model Store\ns3a://.../models/")]
     end
 
-    subgraph Stage3["3. Gold Layer: Dimensional Modeling"]
-        DBT["dbt Core + dbt-trino<br/>• Dimensional modeling & feature aggregation<br/>• Schema tests & data quality assertions"]
-        Gold[("Iceberg Gold Table<br/>lakehouse.gold_session_features")]
-        Silver --> DBT --> Gold
+    subgraph Compute["Distributed Compute & Serving"]
+        SPARK["PySpark 3.5.1\nIngest | Sessionizer | MLlib | Maintenance"]
+        TRINO["Trino + dbt-trino\nSilver -> Gold SQL & Sub-second Serving"]
     end
 
-    subgraph Stage4["4. Machine Learning: Conversion Engine"]
-        Train["Spark MLlib Training (src/ml/train.py)<br/>VectorAssembler + GBTClassifier"]
-        ModelStore["MinIO Model Registry<br/>s3a://ecommerce-lakehouse/models/"]
-        OOT["OOT Evaluation (src/ml/evaluate_oot.py)<br/>PR-AUC & ROC-AUC Validation"]
-        Predictions[("Iceberg Predictions Table<br/>lakehouse.gold_session_predictions")]
-        
-        Gold --> Train --> ModelStore
-        ModelStore --> OOT --> Predictions
-    end
-
-    subgraph Stage5["5. Serving & Analytics"]
-        Trino["Trino Distributed SQL Engine<br/>Sub-second ad-hoc queries"]
-        BI["BI Dashboards & Funnels<br/>Metabase / Superset / Trino CLI"]
-        Gold --> Trino
-        Predictions --> Trino
-        Trino --> BI
-    end
+    DL --> SPARK
+    SPARK -->|overwritePartitions| BRONZE
+    SPARK -->|Malformed Rows| DLQ
+    BRONZE --> SPARK --> SILVER
+    SILVER --> TRINO -->|dbt build| GOLD
+    GOLD --> SPARK -->|GBT Train| MODELS
+    MODELS --> SPARK -->|OOT Eval & Drift| PRED
+    CAT -.->|ACID Metadata| SPARK
+    CAT -.->|ACID Metadata| TRINO
+    DAG -.->|Schedules & Backfills| SPARK
+    DAG -.->|Schedules & Backfills| TRINO
 ```
 
 ---
 
-## 2. Medallion Lakehouse Flow
+## 2. AWS Well-Architected Framework Alignment & 1-to-1 AWS Mapping
 
-| Layer | Engine | Format / Storage | Description |
-| :--- | :--- | :--- | :--- |
-| **Ingestion Engine** | Python / Click | Local NVMe Scratch | High-speed multi-threaded range downloader (`scripts/fast_download.py`) splitting files into 16 concurrent chunk streams to bypass server throttling. |
-| **Bronze** | PySpark 3.5.1 | Apache Iceberg v2 on MinIO | Schema-enforced raw clickstream events. Routes corrupt rows / negative prices / null user IDs into DLQ Snappy Parquet, partitioned by `days(event_timestamp)`. |
-| **Silver** | PySpark 3.5.1 | Apache Iceberg v2 on MinIO | Cleaned, deduplicated, and sessionized events. Computes 30-minute inactivity session boundaries and event sequence numbers. |
-| **Gold** | dbt + Trino | Apache Iceberg v2 on MinIO | Dimensional marts & session feature store (`user_session`, `view_count`, `cart_count`, `duration_seconds`, `is_purchased`). |
-| **ML Scoring** | Spark MLlib | Apache Iceberg v2 on MinIO | Distributed `GBTClassifier` scoring session purchase conversion probabilities (`gold_session_predictions`), queried directly by Trino. |
+| AWS WAF Pillar | Implemented Practice (Open-Source on Dokploy) | 1-to-1 AWS Cloud Equivalent |
+| :--- | :--- | :--- |
+| **Operational Excellence** | GitOps Docker Compose (`docker-compose.dokploy.yml`), Dagster Asset Graph, GitHub Actions CI (`ruff`, `sqlfluff`, `pytest`, `dbt parse`), 12-Factor YAML+Env config, JSON structured logging. | AWS CodePipeline / GitHub Actions + MWAA / Step Functions + CloudWatch Logs |
+| **Security** | Zero hardcoded credentials, least-privilege MinIO service policy (`lakehouse-rw`), internal-only database/catalog/storage network (`lakehouse-internal`). | AWS IAM + S3 Bucket Policies + Secrets Manager + Private VPC Subnets |
+| **Reliability** | Iceberg REST Catalog (atomic ACID commits shared by Spark & Trino), idempotent `overwritePartitions`, single-pass DLQ quarantine with error reasons, isolated PostgreSQL logical DBs (`iceberg_catalog`, `dagster_meta`, `mlflow_meta`), container healthchecks. | AWS Glue Data Catalog / S3 Tables + Iceberg Time Travel + RDS Multi-DB |
+| **Performance Efficiency** | Pre-baked Iceberg 1.6.1 & S3A JARs in Spark 3.5.1 image, `sortWithinPartitions`, ZSTD Parquet, incremental Trino dbt models, periodic `rewrite_data_files` compaction. | Amazon EMR / Glue Spark + Amazon Athena / EMR Trino |
+| **Cost Optimization** | Right-sized VPS memory limits, automatic DLQ 30-day MinIO lifecycle expiration, `--cleanup-source` scratch reclamation, Iceberg `expire_snapshots` & `remove_orphan_files`, optional MLflow via Docker Compose profile (`--profile mlops`). | S3 Lifecycle Policies + Ephemeral EMR + Spot Instances |
+| **Sustainability** | Columnar ZSTD compression, partition pruning (`--month YYYY-MM`), incremental Gold updates avoiding daily full scans. | S3 Intelligent-Tiering + Partitioned Iceberg |
 
 ---
 
@@ -75,117 +67,94 @@ flowchart TD
 
 ```text
 .
-|-- .env.example                # Lakehouse & MinIO environment template
-|-- .gitignore                  # Git ignore rules (protects .env and data/)
-|-- .python-version             # Python runtime specification
-|-- Makefile                    # Automation & pipeline orchestration targets
-|-- README.md                   # System documentation & architecture
-|-- pyproject.toml              # Project dependencies & tool configurations
-|-- uv.lock                     # Lockfile for deterministic environments
-|-- requirements.txt            # Python requirements
-|-- docker-compose.yml          # Containerized local Spark & App runner
-|-- scripts/
-|   |-- __init__.py
-|   `-- fast_download.py        # 16-thread accelerated HTTP Range downloader
-|-- docker/
-|   |-- spark/
-|   |   `-- Dockerfile
-|   |-- trino/
-|   |   `-- Dockerfile
-|   `-- app/
-|       `-- Dockerfile
+|-- .env.example                           # Environment template (zero hardcoded secrets)
+|-- .github/workflows/ci.yml               # Ruff, SQLFluff (Trino), Pytest, dbt parse
+|-- docker-compose.yml                     # Full local dev Lakehouse stack
+|-- docker-compose.dokploy.yml             # Production Dokploy VPS stack
+|-- pyproject.toml & uv.lock               # Single source of truth for dependencies
+|-- Makefile                               # Local & pipeline automation targets
 |-- configs/
-|   |-- spark_config.yaml
-|   |-- lakehouse_config.yaml
-|   `-- ml_config.yaml
-|-- dbt_ecommerce/
-|   |-- dbt_project.yml
-|   |-- packages.yml
-|   |-- profiles.yml.template
-|   |-- models/
-|   |   |-- staging/
-|   |   |-- intermediate/
-|   |   `-- marts/
-|   `-- tests/
+|   |-- lakehouse_config.yaml              # Storage, REST catalog, table names, maintenance
+|   |-- spark_config.yaml                  # Spark tuning & Iceberg packages
+|   `-- ml_config.yaml                     # Feature columns, OOT cutoff, GBT hyperparameters
+|-- docker/
+|   |-- app/Dockerfile                     # Self-contained Dagster + dbt + Spark client image
+|   |-- spark/Dockerfile                   # Spark 3.5.1 + pre-baked Iceberg 1.6.1 & S3A JARs
+|   |-- trino/                             # Trino 451 + Iceberg REST catalog connector
+|   |-- minio/init-minio.sh                # Bucket creation, 30d DLQ TTL, least-privilege user
+|   `-- postgres/init-databases.sh         # Isolated logical databases
+|-- orchestration/dagster_project/         # Monthly partitioned Dagster assets & schedules
+|-- dbt_ecommerce/                         # Trino SQL staging, intermediate, incremental marts & tests
+|-- scripts/fast_download.py               # 16-thread HTTP Range downloader
 |-- src/
-|   |-- __init__.py
-|   |-- common/
-|   |   |-- __init__.py
-|   |   |-- logger.py
-|   |   `-- spark_session.py
-|   |-- ingestion/
-|   |   |-- __init__.py
-|   |   |-- schemas.py
-|   |   `-- ingest_batch.py
-|   |-- processing/
-|   |   |-- __init__.py
-|   |   |-- sessionizer.py
-|   |   `-- transform_silver.py
-|   `-- ml/
-|       |-- __init__.py
-|       |-- feature_engineering.py
-|       |-- train.py
-|       `-- evaluate_oot.py
-`-- tests/
-    |-- conftest.py
-    |-- test_fast_download.py
-    |-- test_schemas.py
-    |-- test_sessionizer.py
-    `-- test_ml_pipeline.py
+|   |-- common/                            # 12-Factor config loader, JSON logger, REST SparkSession
+|   |-- ingestion/                         # Explicit schema + idempotent Bronze ingestion + DLQ
+|   |-- processing/sessionizer.py          # Silver 30-min PySpark Window sessionizer
+|   |-- ml/                                # Feature prep, Spark MLlib GBT training, OOT eval & drift
+|   `-- maintenance/iceberg_maintenance.py # Compaction, snapshot expiry, orphan cleanup
+`-- tests/                                 # PySpark unit tests (schemas, downloader, ingestion, sessionizer, ML)
 ```
 
 ---
 
-## 4. Ingestion & Download CLI Specifications
-
-### A. Accelerated Dataset Acquisition (`scripts/fast_download.py`)
-Bypasses remote single-stream bandwidth throttling using 16 concurrent HTTP Range chunk workers per file with real-time ETA and transfer speed reporting.
+## 4. Quick Start (Local Development)
 
 ```bash
-# Download all 7 months (Oct 2019 – Apr 2020)
-uv run python scripts/fast_download.py --all --output-dir ./data/scratch
+# 1. Configure environment variables
+cp .env.example .env
+cp dbt_ecommerce/profiles.yml.template dbt_ecommerce/profiles.yml
 
-# Or download the 5 remaining months (Dec 2019 – Apr 2020)
-uv run python scripts/fast_download.py --all-remainders --output-dir ./data/scratch
+# 2. Start the full Lakehouse stack (MinIO, Postgres, Iceberg REST, Trino, Spark, Dagster)
+make up
 
-# Or download a specific month with custom thread count
-uv run python scripts/fast_download.py --url https://data.rees46.com/datasets/marketplace/2019-Dec.csv.gz --threads 16
+# Optional: include MLflow Tracking UI (http://localhost:5000)
+make up-mlops
+
+# 3. Access UIs
+# - Dagster Orchestrator: http://localhost:3001
+# - Trino Web UI:         http://localhost:8082
+# - MinIO Console:        http://localhost:9001
+# - Spark Master UI:      http://localhost:8080
 ```
 
-### B. Batch Ingestion Engine (`src/ingestion/ingest_batch.py`)
-Reads downloaded `.csv.gz` from local scratch (or remote streams), applies `RAW_EVENT_SCHEMA`, quarantines corrupt rows to MinIO DLQ, and commits clean data to Apache Iceberg `lakehouse.bronze_events` partitioned by day.
+### Running Individual Pipeline Stages via CLI
 
 ```bash
-# Ingest downloaded local file into Iceberg Bronze
-uv run python -m src.ingestion.ingest_batch \
-  --source ./data/scratch/2019-Dec.csv.gz \
-  --table-name lakehouse.bronze_events \
-  --warehouse-path s3a://ecommerce-lakehouse/iceberg \
-  --dlq-dir s3a://ecommerce-lakehouse/dlq
+# Download & ingest a single month into Iceberg Bronze (idempotent)
+make download-month MONTH=2019-Oct
+make ingest MONTH=2019-Oct
+
+# Sessionize into Iceberg Silver
+make sessionize YYYY_MM=2019-10
+
+# Build & test Gold dimensional models + ML Feature Store on Trino
+make dbt-deps && make dbt-build
+
+# Train Spark MLlib GBTClassifier & run Out-of-Time scoring + drift evaluation
+make train-ml && make eval-oot
+
+# Run Iceberg table maintenance (compaction + expire snapshots + orphan cleanup)
+make maintain
 ```
 
-### C. Makefile Orchestration
+---
+
+## 5. Production Deployment on Dokploy
+
+1. Create a new **Compose Service** in Dokploy pointing to this Git repository.
+2. Set Compose File path to `docker-compose.dokploy.yml`.
+3. Configure required secrets in Dokploy **Environment Variables** (from `.env.example`):
+   - `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`
+   - `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`
+   - `POSTGRES_PASSWORD`
+4. Attach a Dokploy Domain with TLS (Traefik) ONLY to `dagster-webserver` (port `3000`) — database, MinIO API, Iceberg REST, and Spark ports remain strictly isolated on `lakehouse-internal`.
+5. Click **Deploy** and trigger monthly backfills (`2019-Oct` → `2020-Apr`) directly in Dagster UI.
+
+---
+
+## 6. Code Quality & Testing
+
 ```bash
-# Download remainder datasets
-make download-remainders
-
-# Ingest single month
-make ingest MONTH=2019-Dec
-
-# Ingest all 7 months sequentially
-make ingest-all
-
-# Run Silver sessionization
-make sessionize
-
-# Run dbt transformations & tests
-make dbt-run
-make dbt-test
-
-# Train ML conversion model & evaluate OOT
-make train-ml
-make eval-oot
-
-# Execute full end-to-end pipeline
-make pipeline
+make install   # uv sync --dev
+make quality   # ruff check + ruff format --check + sqlfluff lint + pytest --cov=src
 ```

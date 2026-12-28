@@ -1,23 +1,37 @@
 FROM python:3.11-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    default-jre-headless \
-    curl \
-    ca-certificates \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        openjdk-17-jre-headless \
+        curl \
+        git \
+        ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 ENV JAVA_HOME=/usr/lib/jvm/default-java
 ENV PATH="${JAVA_HOME}/bin:${PATH}"
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.6.6 /uv /uvx /usr/local/bin/
 
 WORKDIR /app
-ENV PATH="/app/.venv/bin:$PATH"
 
-COPY pyproject.toml ./
-RUN uv venv && uv pip install pyspark==3.5.1 pyarrow>=15.0.0 click>=8.1.7 pyyaml>=6.0
+# Copy dependency manifests first for layer caching
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
 
+ENV PATH="/app/.venv/bin:${PATH}"
+ENV PYTHONPATH="/app"
+ENV DBT_PROFILES_DIR="/app/dbt_ecommerce"
+
+# Copy application, dbt project, configs, and orchestration code (Dokploy self-contained image)
 COPY src/ ./src/
+COPY scripts/ ./scripts/
 COPY configs/ ./configs/
+COPY dbt_ecommerce/ ./dbt_ecommerce/
+COPY orchestration/ ./orchestration/
+RUN mkdir -p /app/dagster_home && cp /app/orchestration/dagster.yaml /app/dagster_home/dagster.yaml
 
-ENTRYPOINT [ "uv", "run", "python", "-m", "src.ingestion.ingest_batch" ]
+# Install dbt packages at image build time
+RUN dbt deps --project-dir /app/dbt_ecommerce --profiles-dir /app/dbt_ecommerce || true
+
+CMD ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "orchestration.dagster_project.definitions"]

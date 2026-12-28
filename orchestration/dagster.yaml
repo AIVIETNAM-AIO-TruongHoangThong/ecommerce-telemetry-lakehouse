@@ -1,0 +1,7 @@
+# Limit concurrent pipeline runs to 1 to prevent compute contention
+# between distributed Spark jobs and Trino queries on shared hosts.
+run_coordinator:
+  module: dagster._core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1

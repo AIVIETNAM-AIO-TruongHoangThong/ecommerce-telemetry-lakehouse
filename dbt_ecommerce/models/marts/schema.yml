@@ -2,18 +2,22 @@ version: 2
 
 models:
   - name: fct_events
-    description: "Incremental fact table for individual e-commerce events (Gold/Silver boundary)."
+    description: "Incremental Gold Iceberg fact table for individual e-commerce events."
     columns:
       - name: event_id
-        description: "Surrogate key."
+        description: "Deterministic surrogate key."
         tests:
           - unique
           - not_null
       - name: event_timestamp
         tests:
           - not_null
+      - name: event_date
+        tests:
+          - not_null
       - name: event_type
         tests:
+          - not_null
           - accepted_values:
               values: ["view", "cart", "remove_from_cart", "purchase"]
       - name: user_id
@@ -27,15 +31,23 @@ models:
               field: computed_session_id
 
   - name: mart_ml_features
-    description: "Session-level Gold feature store consumed by Spark MLlib training."
+    description: "Session-level Gold Iceberg feature store consumed by Spark MLlib."
     columns:
       - name: computed_session_id
         tests:
           - unique
           - not_null
+      - name: user_id
+        tests:
+          - not_null
       - name: is_purchased
         tests:
           - not_null
+      - name: data_partition
+        description: "YYYY-MM temporal partition used for OOT evaluation."
+        tests:
+          - not_null
       - name: session_duration_sec
-        description: "Must be >= 0. Negative values indicate a data quality issue."
-        # TODO [Feature Store]: Add custom test assert_valid_session_duration
+        description: "Must be >= 0 (verified by tests/assert_valid_session_duration.sql)."
+        tests:
+          - not_null

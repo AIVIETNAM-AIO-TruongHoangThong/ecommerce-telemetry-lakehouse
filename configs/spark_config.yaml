@@ -1,11 +1,18 @@
 spark:
-  master: "spark://spark-master:7077"
-  app_name: "ecommerce-telemetry-pipeline"
-  driver_memory: "2g"
-  executor_memory: "4g"
-  executor_cores: 4
+  master: "${SPARK_MASTER_URL:-local[4]}"
+  app_name: "ecommerce-telemetry-lakehouse"
+  driver_memory: "${SPARK_DRIVER_MEMORY:-1536m}"
+  executor_memory: "${SPARK_EXECUTOR_MEMORY:-4g}"
+  executor_cores: 3
+  # 128 shuffle partitions avoids per-task OOM on 60M-row monthly sessionization;
+  # AQE coalescePartitions automatically shrinks partitions on small batches.
+  shuffle_partitions: 128
+  memory_fraction: 0.6
+  memory_storage_fraction: 0.2
+  compression_codec: "zstd"
   packages:
-    - "org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.11.0"
+    - "org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.6.1"
+    - "org.apache.iceberg:iceberg-aws-bundle:1.6.1"
     - "org.apache.hadoop:hadoop-aws:3.3.4"
     - "com.amazonaws:aws-java-sdk-bundle:1.12.262"
   log_level: "WARN"

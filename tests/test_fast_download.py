@@ -5,6 +5,7 @@ Unit tests for the accelerated multi-threaded dataset downloader.
 """
 
 from click.testing import CliRunner
+
 from scripts.fast_download import (
     ALL_DATASET_URLS,
     REMAINDER_URLS,
