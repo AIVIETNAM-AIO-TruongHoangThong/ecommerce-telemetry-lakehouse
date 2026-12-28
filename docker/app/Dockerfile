@@ -1,8 +1,8 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
-        openjdk-17-jre-headless \
+        default-jre-headless \
         curl \
         git \
         ca-certificates \
@@ -31,7 +31,8 @@ COPY dbt_ecommerce/ ./dbt_ecommerce/
 COPY orchestration/ ./orchestration/
 RUN mkdir -p /app/dagster_home && cp /app/orchestration/dagster.yaml /app/dagster_home/dagster.yaml
 
-# Install dbt packages at image build time
-RUN dbt deps --project-dir /app/dbt_ecommerce --profiles-dir /app/dbt_ecommerce || true
+# Prepare Trino dbt profile and install dbt packages at image build time
+RUN cp /app/dbt_ecommerce/profiles.yml.template /app/dbt_ecommerce/profiles.yml && \
+    dbt deps --project-dir /app/dbt_ecommerce --profiles-dir /app/dbt_ecommerce
 
 CMD ["dagster-webserver", "-h", "0.0.0.0", "-p", "3000", "-m", "orchestration.dagster_project.definitions"]
