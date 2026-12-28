@@ -1,7 +1,8 @@
 .PHONY: help install build up up-mlops up-prod down logs \
         download-all download-remainders download-month \
         ingest ingest-all sessionize dbt-deps dbt-build dbt-test dbt-docs \
-        train-ml eval-oot maintain lint format sql-lint test quality pipeline
+        train-ml eval-oot maintain lint format sql-lint test quality \
+        tf-init tf-fmt tf-validate tf-plan pipeline
 
 MONTH ?= 2019-Dec
 YYYY_MM ?= 2019-10
@@ -113,3 +114,18 @@ quality:
 	uv run pytest tests/ -v --cov=src
 
 pipeline: download-all ingest-all sessionize-all dbt-deps dbt-build train-ml eval-oot maintain
+
+# --- Terraform IaC (Dokploy) -------------------------------------------------
+tf-init:
+	terraform -chdir=terraform init
+
+tf-fmt:
+	terraform -chdir=terraform fmt -recursive
+
+tf-validate:
+	terraform -chdir=terraform fmt -check -recursive && \
+	terraform -chdir=terraform init -backend=false && \
+	terraform -chdir=terraform validate
+
+tf-plan:
+	terraform -chdir=terraform plan

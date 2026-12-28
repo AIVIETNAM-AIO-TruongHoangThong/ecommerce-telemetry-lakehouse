@@ -21,10 +21,11 @@ docker/spark/jars/*.jar
 
 # Terraform state & local overrides
 terraform/.terraform/
-terraform/.terraform.lock.hcl
 terraform/terraform.tfstate
-terraform/terraform.tfstate.backup
+terraform/terraform.tfstate.*
 terraform/*.tfvars
+!terraform/terraform.tfvars.example
+terraform/backend.tf
 
 # dbt generated artifacts (profiles.yml contains local overrides; use profiles.yml.template)
 dbt_ecommerce/target/

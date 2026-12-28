@@ -48,3 +48,22 @@ jobs:
           cp dbt_ecommerce/profiles.yml.template dbt_ecommerce/profiles.yml
           uv run dbt deps --project-dir dbt_ecommerce --profiles-dir dbt_ecommerce
           uv run dbt parse --project-dir dbt_ecommerce --profiles-dir dbt_ecommerce --target ci
+
+  terraform-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.10.5"
+
+      - name: Terraform Format Check
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      - name: Terraform Init (no backend)
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform -chdir=terraform validate

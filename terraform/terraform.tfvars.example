@@ -1,0 +1,26 @@
+# Copy to terraform.tfvars (gitignored) and customize for your Dokploy instance.
+# Export credentials before running terraform:
+#   export DOKPLOY_URL="https://dokploy.example.com"
+#   export DOKPLOY_API_KEY="your-api-key"
+
+project_name = "ecommerce-telemetry-lakehouse"
+git_branch   = "main"
+
+# Optional Traefik domains (leave empty to keep internal-only).
+# For custom domains with TLS: keep https_enabled = true and certificate_type = "letsencrypt".
+# For free *.sslip.io domains: set https_enabled = false and certificate_type = "none".
+dagster_domain       = ""
+trino_domain         = ""
+minio_console_domain = ""
+https_enabled        = true
+certificate_type     = "letsencrypt"
+
+# Spark worker sizing
+spark_worker_memory = "4G"
+spark_worker_cores  = "3"
+
+# Leave secret variables unset/commented to auto-generate strong secrets via random_password,
+# or supply explicit values via TF_VAR_* environment variables.
+# minio_root_password = ""
+# minio_secret_key    = ""
+# postgres_password   = ""
