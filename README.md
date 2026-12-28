@@ -1,6 +1,6 @@
 # End-to-End E-Commerce Telemetry Lakehouse & Distributed ML Engine
 
-Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine using **PySpark 3.5.1**, **Apache Iceberg (REST Catalog)**, **MinIO (S3A)**, **Trino**, **dbt-trino**, **Dagster**, and **Spark MLlib**, engineered against the **AWS Well-Architected Framework (6 Pillars)** and ready for GitOps deployment on **Dokploy**.
+Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine using **PySpark 3.5.1**, **Apache Iceberg (REST Catalog)**, **MinIO (S3A)**, **Trino**, **dbt-trino**, **Dagster**, and **Spark MLlib**, engineered against the **AWS Well-Architected Framework (6 Pillars)** for containerized production deployment.
 
 ---
 
@@ -52,9 +52,9 @@ flowchart TD
 
 ## 2. AWS Well-Architected Framework Alignment & 1-to-1 AWS Mapping
 
-| AWS WAF Pillar | Implemented Practice (Open-Source on Dokploy) | 1-to-1 AWS Cloud Equivalent |
+| AWS WAF Pillar | Implemented Practice (Containerized Open-Source Stack) | 1-to-1 AWS Cloud Equivalent |
 | :--- | :--- | :--- |
-| **Operational Excellence** | GitOps Docker Compose (`docker-compose.dokploy.yml`), Dagster Asset Graph, GitHub Actions CI (`ruff`, `sqlfluff`, `pytest`, `dbt parse`), 12-Factor YAML+Env config, JSON structured logging. | AWS CodePipeline / GitHub Actions + MWAA / Step Functions + CloudWatch Logs |
+| **Operational Excellence** | GitOps Docker Compose (`docker-compose.prod.yml`), Dagster Asset Graph, GitHub Actions CI (`ruff`, `sqlfluff`, `pytest`, `dbt parse`), 12-Factor YAML+Env config, JSON structured logging. | AWS CodePipeline / GitHub Actions + MWAA / Step Functions + CloudWatch Logs |
 | **Security** | Zero hardcoded credentials, least-privilege MinIO service policy (`lakehouse-rw`), internal-only database/catalog/storage network (`lakehouse-internal`). | AWS IAM + S3 Bucket Policies + Secrets Manager + Private VPC Subnets |
 | **Reliability** | Iceberg REST Catalog (atomic ACID commits shared by Spark & Trino), idempotent `overwritePartitions`, single-pass DLQ quarantine with error reasons, isolated PostgreSQL logical DBs (`iceberg_catalog`, `dagster_meta`, `mlflow_meta`), container healthchecks. | AWS Glue Data Catalog / S3 Tables + Iceberg Time Travel + RDS Multi-DB |
 | **Performance Efficiency** | Pre-baked Iceberg 1.6.1 & S3A JARs in Spark 3.5.1 image, `sortWithinPartitions`, ZSTD Parquet, incremental Trino dbt models, periodic `rewrite_data_files` compaction. | Amazon EMR / Glue Spark + Amazon Athena / EMR Trino |
@@ -70,7 +70,7 @@ flowchart TD
 |-- .env.example                           # Environment template (zero hardcoded secrets)
 |-- .github/workflows/ci.yml               # Ruff, SQLFluff (Trino), Pytest, dbt parse
 |-- docker-compose.yml                     # Full local dev Lakehouse stack
-|-- docker-compose.dokploy.yml             # Production Dokploy VPS stack
+|-- docker-compose.prod.yml                # Production containerized stack (PaaS-agnostic)
 |-- pyproject.toml & uv.lock               # Single source of truth for dependencies
 |-- Makefile                               # Local & pipeline automation targets
 |-- configs/
@@ -139,16 +139,17 @@ make maintain
 
 ---
 
-## 5. Production Deployment on Dokploy
+## 5. Production Container Deployment
 
-1. Create a new **Compose Service** in Dokploy pointing to this Git repository.
-2. Set Compose File path to `docker-compose.dokploy.yml`.
-3. Configure required secrets in Dokploy **Environment Variables** (from `.env.example`):
+The stack is packaged as a platform-agnostic production Compose manifest ([docker-compose.prod.yml](docker-compose.prod.yml)) for containerized production deployment:
+
+1. Point your Compose deployment (or container platform) to this repository using `docker-compose.prod.yml`.
+2. Configure required secrets via **Environment Variables** (from `.env.example`):
    - `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`
    - `MINIO_ACCESS_KEY`, `MINIO_SECRET_KEY`
    - `POSTGRES_PASSWORD`
-4. Attach a Dokploy Domain with TLS (Traefik) ONLY to `dagster-webserver` (port `3000`) — database, MinIO API, Iceberg REST, and Spark ports remain strictly isolated on `lakehouse-internal`.
-5. Click **Deploy** and trigger monthly backfills (`2019-Oct` → `2020-Apr`) directly in Dagster UI.
+3. Expose ONLY `dagster-webserver` (port `3000`) behind your reverse proxy with TLS (Traefik / Caddy / Nginx) — database, MinIO API, Iceberg REST, and Spark ports remain strictly isolated on `lakehouse-internal`.
+4. Deploy (`make up-prod` or via your container orchestrator) and trigger monthly backfills (`2019-Oct` → `2020-Apr`) directly in the Dagster UI.
 
 ---
 

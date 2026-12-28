@@ -1,5 +1,5 @@
 # ==============================================================================
-# Production Dokploy Deployment Stack (AWS Well-Architected Framework)
+# Production Container Deployment Stack (AWS Well-Architected Framework)
 # - Security: Internal-only database/catalog/storage ports; least-privilege MinIO keys.
 # - Reliability: Healthchecks, restart policies, isolated logical DBs.
 # - Cost Optimization: Right-sized container resource limits; optional MLflow profile.

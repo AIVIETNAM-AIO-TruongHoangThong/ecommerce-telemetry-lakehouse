@@ -1,7 +1,7 @@
 [project]
 name = "ecommerce-telemetry-lakehouse"
 version = "1.0.0"
-description = "Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine using PySpark, Apache Iceberg, MinIO, Trino, dbt, and Spark MLlib on Dokploy."
+description = "Production-grade E-Commerce Telemetry Lakehouse & Conversion Prediction Engine using PySpark, Apache Iceberg, MinIO, Trino, dbt, and Spark MLlib."
 readme = "README.md"
 authors = [
     { name = "Thong Truong", email = "thongtr.dev@gmail.com" }

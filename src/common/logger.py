@@ -1,7 +1,7 @@
 """
 src/common/logger.py
 --------------------
-Structured JSON (production/Dokploy) or human-readable (local) logger.
+Structured JSON (production) or human-readable (local) logger.
 """
 
 from __future__ import annotations

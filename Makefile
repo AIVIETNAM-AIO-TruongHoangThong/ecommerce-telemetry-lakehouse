@@ -12,7 +12,7 @@ help:
 	@echo "  make install       Install dependencies via uv"
 	@echo "  make up            Start full local Lakehouse stack (MinIO, Iceberg REST, Trino, Spark, Dagster)"
 	@echo "  make up-mlops      Start local stack + optional MLflow server"
-	@echo "  make up-prod       Start Dokploy production compose stack"
+	@echo "  make up-prod       Start production container compose stack"
 	@echo "  make ingest        Ingest a single month into Iceberg Bronze (MONTH=2019-Dec)"
 	@echo "  make sessionize    Run Silver 30-min Window Sessionizer (YYYY_MM=2019-10)"
 	@echo "  make dbt-build     Run dbt deps + build + tests on Trino"
@@ -24,7 +24,7 @@ help:
 install:
 	uv sync --dev
 
-# --- Docker / Dokploy Infrastructure -----------------------------------------
+# --- Container Infrastructure ------------------------------------------------
 build:
 	docker compose build
 
@@ -35,7 +35,7 @@ up-mlops:
 	docker compose --profile mlops up -d --build
 
 up-prod:
-	docker compose -f docker-compose.dokploy.yml up -d --build
+	docker compose -f docker-compose.prod.yml up -d --build
 
 down:
 	docker compose down

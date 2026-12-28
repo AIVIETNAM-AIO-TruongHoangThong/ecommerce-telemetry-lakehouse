@@ -23,7 +23,7 @@ ENV PATH="/app/.venv/bin:${PATH}"
 ENV PYTHONPATH="/app"
 ENV DBT_PROFILES_DIR="/app/dbt_ecommerce"
 
-# Copy application, dbt project, configs, and orchestration code (Dokploy self-contained image)
+# Copy application, dbt project, configs, and orchestration code (self-contained production image)
 COPY src/ ./src/
 COPY scripts/ ./scripts/
 COPY configs/ ./configs/
