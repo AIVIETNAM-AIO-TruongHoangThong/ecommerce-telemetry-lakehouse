@@ -22,7 +22,7 @@ standardized as (
                 )
             )
         ) as event_id,
-        cast(event_timestamp as timestamp(6)) as event_timestamp,
+        event_timestamp,
         trim(lower(event_type)) as event_type,
         cast(product_id as bigint) as product_id,
         cast(category_id as varchar) as category_id,
@@ -32,7 +32,7 @@ standardized as (
         cast(user_id as bigint) as user_id,
         user_session,
         concat(
-            date_format(event_timestamp, '%Y-%m'),
+            date_format(at_timezone(event_timestamp, 'UTC'), '%Y-%m'),
             '_',
             computed_session_id
         ) as computed_session_id,

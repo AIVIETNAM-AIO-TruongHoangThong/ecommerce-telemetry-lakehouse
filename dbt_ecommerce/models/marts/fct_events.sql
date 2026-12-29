@@ -1,9 +1,9 @@
 {{
     config(
         materialized='incremental',
-        unique_key='event_id',
-        incremental_strategy='merge',
+        incremental_strategy='append',
         on_schema_change='append_new_columns',
+        pre_hook="{% if is_incremental() and var('month_start', none) and var('month_end', none) %}delete from {{ this }} where event_timestamp >= timestamp '{{ var('month_start') }}' and event_timestamp < timestamp '{{ var('month_end') }}'{% endif %}",
         properties={
             "format": "'PARQUET'",
             "partitioning": "ARRAY['month(event_timestamp)']"
@@ -16,10 +16,14 @@
 with source as (
     select stg.*
     from {{ ref('stg_raw_events') }} as stg
-    {% if is_incremental() %}
+    {% if var('month_start', none) and var('month_end', none) %}
+        where
+            stg.event_timestamp >= timestamp '{{ var("month_start") }}'
+            and stg.event_timestamp < timestamp '{{ var("month_end") }}'
+    {% elif is_incremental() %}
         where
             stg.event_timestamp > (
-                select coalesce(max(existing.event_timestamp), timestamp '1970-01-01 00:00:00')
+                select coalesce(max(existing.event_timestamp), timestamp '1970-01-01 00:00:00 UTC')
                 from {{ this }} as existing
             )
     {% endif %}
@@ -29,7 +33,7 @@ enriched as (
     select
         event_id,
         event_timestamp,
-        cast(event_timestamp as date) as event_date,
+        cast(at_timezone(event_timestamp, 'UTC') as date) as event_date,
         event_type,
         product_id,
         category_id,

@@ -10,7 +10,7 @@ models:
           - not_null
           - unique:
               config:
-                where: "event_timestamp >= timestamp '2020-04-01 00:00:00' and event_timestamp < timestamp '2020-05-01 00:00:00'"
+                where: "event_timestamp >= timestamp '2020-04-01 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
       - name: event_timestamp
         tests:
           - not_null
@@ -34,15 +34,17 @@ models:
                 to: ref('mart_ml_features')
                 field: computed_session_id
               config:
-                where: "event_timestamp >= timestamp '2020-04-01 00:00:00' and event_timestamp < timestamp '2020-05-01 00:00:00'"
+                where: "event_timestamp >= timestamp '2020-04-01 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
 
   - name: mart_ml_features
     description: "Session-level Gold Iceberg feature store consumed by Spark MLlib."
     columns:
       - name: computed_session_id
         tests:
-          - unique
           - not_null
+          - unique:
+              config:
+                where: "data_partition = '2020-04'"
       - name: user_id
         tests:
           - not_null

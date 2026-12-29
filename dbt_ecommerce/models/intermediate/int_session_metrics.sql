@@ -3,7 +3,13 @@
 -- Session-level engagement, price, and conversion aggregations (Trino SQL dialect)
 
 with session_events as (
-    select * from {{ ref('stg_raw_events') }}
+    select *
+    from {{ ref('stg_raw_events') }}
+    {% if var('month_start', none) and var('month_end', none) %}
+        where
+            event_timestamp >= timestamp '{{ var("month_start") }}'
+            and event_timestamp < timestamp '{{ var("month_end") }}'
+    {% endif %}
 ),
 
 aggregated as (

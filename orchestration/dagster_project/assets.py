@@ -8,6 +8,7 @@ Software-Defined Assets for the E-Commerce Telemetry Lakehouse:
 - Scheduled Apache Iceberg maintenance (compaction + expire_snapshots + orphan cleanup)
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -46,6 +47,17 @@ _MONTH_TO_YYYY_MM = {
     "2020-Mar": "2020-03",
     "2020-Apr": "2020-04",
 }
+
+
+_DBT_MONTHLY_WINDOWS = [
+    ("2019-10", "2019-10-01 00:00:00 UTC", "2019-11-01 00:00:00 UTC"),
+    ("2019-11", "2019-11-01 00:00:00 UTC", "2019-12-01 00:00:00 UTC"),
+    ("2019-12", "2019-12-01 00:00:00 UTC", "2020-01-01 00:00:00 UTC"),
+    ("2020-01", "2020-01-01 00:00:00 UTC", "2020-02-01 00:00:00 UTC"),
+    ("2020-02", "2020-02-01 00:00:00 UTC", "2020-03-01 00:00:00 UTC"),
+    ("2020-03", "2020-03-01 00:00:00 UTC", "2020-04-01 00:00:00 UTC"),
+    ("2020-04", "2020-04-01 00:00:00 UTC", "2020-05-01 00:00:00 UTC"),
+]
 
 
 def _run_subprocess(
@@ -155,8 +167,31 @@ def gold_dbt_marts(context: AssetExecutionContext) -> str:
         ["dbt", "deps", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
         context,
     )
+    # Process Gold incremental models one SARGable UTC month at a time so Trino uses
+    # Iceberg partition pruning and stays comfortably within bounded single-node memory.
+    for target_month, month_start, month_end in _DBT_MONTHLY_WINDOWS:
+        dbt_vars = json.dumps(
+            {
+                "target_month": target_month,
+                "month_start": month_start,
+                "month_end": month_end,
+            }
+        )
+        _run_subprocess(
+            [
+                "dbt",
+                "run",
+                "--project-dir",
+                str(DBT_PROJECT_DIR),
+                "--profiles-dir",
+                profiles_dir,
+                "--vars",
+                dbt_vars,
+            ],
+            context,
+        )
     _run_subprocess(
-        ["dbt", "build", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
+        ["dbt", "test", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
         context,
     )
     return "lakehouse.mart_ml_features"
