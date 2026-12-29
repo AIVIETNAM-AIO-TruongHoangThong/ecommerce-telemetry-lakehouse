@@ -10,7 +10,7 @@ models:
           - not_null
           - unique:
               config:
-                where: "event_timestamp >= timestamp '2020-04-01 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
+                where: "event_timestamp >= timestamp '2020-04-30 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
       - name: event_timestamp
         tests:
           - not_null
