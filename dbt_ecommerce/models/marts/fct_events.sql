@@ -6,7 +6,7 @@
         on_schema_change='append_new_columns',
         properties={
             "format": "'PARQUET'",
-            "partitioning": "ARRAY['day(event_timestamp)']"
+            "partitioning": "ARRAY['month(event_timestamp)']"
         }
     )
 }}

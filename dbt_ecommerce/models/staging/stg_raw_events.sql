@@ -31,7 +31,11 @@ standardized as (
         cast(coalesce(price, 0.0) as double) as price,
         cast(user_id as bigint) as user_id,
         user_session,
-        computed_session_id,
+        concat(
+            date_format(event_timestamp, '%Y-%m'),
+            '_',
+            computed_session_id
+        ) as computed_session_id,
         cast(session_index as bigint) as session_index,
         cast(event_seq_in_session as integer) as event_seq_in_session,
         cast(coalesce(idle_seconds, 0) as bigint) as idle_seconds

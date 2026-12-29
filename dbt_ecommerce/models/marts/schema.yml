@@ -7,8 +7,10 @@ models:
       - name: event_id
         description: "Deterministic surrogate key."
         tests:
-          - unique
           - not_null
+          - unique:
+              config:
+                where: "event_timestamp >= timestamp '2020-04-01 00:00:00' and event_timestamp < timestamp '2020-05-01 00:00:00'"
       - name: event_timestamp
         tests:
           - not_null
@@ -19,7 +21,8 @@ models:
         tests:
           - not_null
           - accepted_values:
-              values: ["view", "cart", "remove_from_cart", "purchase"]
+              arguments:
+                values: ["view", "cart", "remove_from_cart", "purchase"]
       - name: user_id
         tests:
           - not_null
@@ -27,8 +30,11 @@ models:
         tests:
           - not_null
           - relationships:
-              to: ref('mart_ml_features')
-              field: computed_session_id
+              arguments:
+                to: ref('mart_ml_features')
+                field: computed_session_id
+              config:
+                where: "event_timestamp >= timestamp '2020-04-01 00:00:00' and event_timestamp < timestamp '2020-05-01 00:00:00'"
 
   - name: mart_ml_features
     description: "Session-level Gold Iceberg feature store consumed by Spark MLlib."

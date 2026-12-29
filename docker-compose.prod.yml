@@ -133,8 +133,8 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1536M
-          cpus: "1.5"
+          memory: 5G
+          cpus: "3.0"
 
   spark-master:
     build:

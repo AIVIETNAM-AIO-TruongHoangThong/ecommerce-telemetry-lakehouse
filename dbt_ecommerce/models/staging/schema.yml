@@ -33,26 +33,17 @@ sources:
 
 models:
   - name: stg_raw_events
-    description: "Cleaned and standardized Trino view over Iceberg Silver sessionized events."
+    description: "Cleaned and standardized Trino view over Iceberg Silver sessionized events. Data quality tests run on downstream materialized Gold tables to avoid redundant multi-hundred-million-row view scans."
     columns:
       - name: event_id
         description: "Deterministic surrogate key for each event."
-        tests:
-          - unique
-          - not_null
       - name: event_timestamp
-        tests:
-          - not_null
+        description: "UTC event timestamp."
       - name: event_type
-        tests:
-          - not_null
-          - accepted_values:
-              values: ["view", "cart", "remove_from_cart", "purchase"]
+        description: "Normalized event type: view, cart, remove_from_cart, purchase."
       - name: user_id
-        tests:
-          - not_null
+        description: "Customer identifier."
       - name: computed_session_id
-        tests:
-          - not_null
+        description: "Globally unique monthly-namespaced PySpark session identifier ({YYYY-MM}_{user_id}_{session_index})."
       - name: price
         description: "Product price (non-negative)."

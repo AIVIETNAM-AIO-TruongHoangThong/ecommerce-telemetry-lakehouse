@@ -22,7 +22,7 @@ ecommerce_trino:
       port: "{{ env_var('TRINO_PORT', '8080') | int }}"
       database: iceberg
       schema: lakehouse
-      threads: 8
+      threads: 1
 
     ci:
       type: trino
