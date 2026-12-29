@@ -22,6 +22,15 @@ from src.common.spark_session import get_spark_session
 logger = get_logger(__name__)
 
 
+def _qualify(table_name: str, catalog_name: str) -> str:
+    parts = table_name.split(".")
+    if len(parts) == 3:
+        return table_name
+    if len(parts) == 2:
+        return f"{catalog_name}.{table_name}"
+    return f"{catalog_name}.lakehouse.{table_name}"
+
+
 def maintain_table(
     spark: SparkSession,
     catalog_name: str,
@@ -30,9 +39,7 @@ def maintain_table(
     retain_last: int = 5,
     target_file_size_bytes: int = 134217728,
 ) -> None:
-    qualified = (
-        table_name if table_name.startswith(f"{catalog_name}.") else f"{catalog_name}.{table_name}"
-    )
+    qualified = _qualify(table_name, catalog_name)
     if not spark.catalog.tableExists(qualified):
         logger.info(f"Skipping maintenance for non-existent table: {qualified}")
         return

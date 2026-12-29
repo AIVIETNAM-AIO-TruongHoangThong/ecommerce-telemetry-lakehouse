@@ -196,7 +196,12 @@ def train_model(
     )
 
     if checkpoint_interval > 0:
-        spark.sparkContext.setCheckpointDir("/tmp/spark-ml-checkpoints")
+        checkpoint_dir = (
+            f"{model_output.rstrip('/')}_checkpoints"
+            if model_output.startswith("s3a://")
+            else "/tmp/spark-ml-checkpoints"
+        )
+        spark.sparkContext.setCheckpointDir(checkpoint_dir)
 
     pipeline = build_pipeline(
         feature_cols=cols,
@@ -240,6 +245,15 @@ def train_model(
     return fitted_model, metrics
 
 
+def _qualify(table_name: str, catalog_name: str) -> str:
+    parts = table_name.split(".")
+    if len(parts) == 3:
+        return table_name
+    if len(parts) == 2:
+        return f"{catalog_name}.{table_name}"
+    return f"{catalog_name}.lakehouse.{table_name}"
+
+
 def main() -> None:
     args = parse_args()
     lh_cfg = load_lakehouse_config()
@@ -276,11 +290,7 @@ def main() -> None:
             logger.info(f"Loading training features from Parquet path: {args.input_path}")
             df = spark.read.parquet(args.input_path)
         else:
-            qualified = (
-                input_table
-                if input_table.startswith(f"{catalog_name}.")
-                else f"{catalog_name}.{input_table}"
-            )
+            qualified = _qualify(input_table, catalog_name)
             logger.info(f"Loading training features from Iceberg table: {qualified}")
             df = spark.table(qualified)
 
