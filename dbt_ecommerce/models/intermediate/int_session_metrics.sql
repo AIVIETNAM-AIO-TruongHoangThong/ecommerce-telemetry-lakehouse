@@ -27,8 +27,8 @@ aggregated as (
         count_if(event_type = 'cart') as cart_count,
         count_if(event_type = 'remove_from_cart') as remove_count,
         count_if(event_type = 'purchase') as purchase_count,
-        count(distinct product_id) as distinct_products,
-        count(distinct category_code) as distinct_categories,
+        approx_distinct(product_id) as distinct_products,
+        approx_distinct(category_code) as distinct_categories,
         coalesce(avg(price) filter (where event_type = 'view'), 0.0) as avg_price_viewed,
         coalesce(max(price) filter (where event_type = 'view'), 0.0) as max_price_viewed,
         (count_if(event_type = 'purchase') > 0) as is_purchased
