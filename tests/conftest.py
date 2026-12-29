@@ -27,6 +27,7 @@ def spark():
         SparkSession.builder.appName("ecommerce-lakehouse-test-suite")
         .master("local[2]")
         .config("spark.sql.shuffle.partitions", "2")
+        .config("spark.sql.session.timeZone", "UTC")
         .config("spark.ui.enabled", "false")
         .getOrCreate()
     )

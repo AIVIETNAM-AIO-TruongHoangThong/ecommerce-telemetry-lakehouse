@@ -4,14 +4,17 @@ tests/test_sessionizer.py
 Unit tests for PySpark Window Sessionization Engine.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime
 
+import pytest
 from pyspark.sql import Row
 
 from src.processing.sessionizer import (
     calculate_session_boundaries,
     deduplicate_events,
     evaluate_session_match_rate,
+    filter_month_sargable,
+    month_to_utc_bounds,
 )
 
 
@@ -67,3 +70,30 @@ class TestSessionizer:
         result = calculate_session_boundaries(deduped, timeout_seconds=1800)
         match_rate = evaluate_session_match_rate(result)
         assert match_rate == 1.0
+
+    def test_month_to_utc_bounds_handles_standard_and_year_rollover(self):
+        start_oct, end_oct = month_to_utc_bounds("2019-10")
+        assert start_oct == datetime(2019, 10, 1, 0, 0, 0, tzinfo=UTC)
+        assert end_oct == datetime(2019, 11, 1, 0, 0, 0, tzinfo=UTC)
+
+        start_dec, end_dec = month_to_utc_bounds("2019-12")
+        assert start_dec == datetime(2019, 12, 1, 0, 0, 0, tzinfo=UTC)
+        assert end_dec == datetime(2020, 1, 1, 0, 0, 0, tzinfo=UTC)
+
+        with pytest.raises(ValueError, match="YYYY-MM"):
+            month_to_utc_bounds("2019-Oct")
+
+    def test_filter_month_sargable_uses_half_open_utc_bounds(self, spark):
+        rows = [
+            # Excluded: 1 microsecond before Oct start
+            Row(event_timestamp=datetime(2019, 9, 30, 23, 59, 59, 999999, tzinfo=UTC), id=1),
+            # Included: exact start of Oct
+            Row(event_timestamp=datetime(2019, 10, 1, 0, 0, 0, tzinfo=UTC), id=2),
+            # Included: sub-second timestamp at very end of Oct (caught by < next_start, missed by <= 23:59:59)
+            Row(event_timestamp=datetime(2019, 10, 31, 23, 59, 59, 500000, tzinfo=UTC), id=3),
+            # Excluded: exact start of Nov
+            Row(event_timestamp=datetime(2019, 11, 1, 0, 0, 0, tzinfo=UTC), id=4),
+        ]
+        df = spark.createDataFrame(rows)
+        filtered_ids = sorted(r["id"] for r in filter_month_sargable(df, "2019-10").collect())
+        assert filtered_ids == [2, 3]

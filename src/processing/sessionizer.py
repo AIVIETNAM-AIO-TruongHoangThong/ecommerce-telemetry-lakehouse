@@ -11,6 +11,7 @@ Silver Layer Distributed Sessionization Engine (PySpark Window Functions):
 from __future__ import annotations
 
 import argparse
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -50,6 +51,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Inactivity timeout in seconds triggering a new session (default: 1800).",
     )
     return parser.parse_args(argv)
+
+
+def month_to_utc_bounds(month: str) -> tuple[datetime, datetime]:
+    """
+    Convert a 'YYYY-MM' partition string into a half-open UTC interval [start, end)
+    so Apache Iceberg can apply hidden partition pruning and file skipping.
+    """
+    try:
+        start = datetime.strptime(month, "%Y-%m").replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid month format '{month}'. Expected 'YYYY-MM' (e.g. '2019-10')."
+        ) from exc
+
+    next_year = start.year + (1 if start.month == 12 else 0)
+    next_month = 1 if start.month == 12 else start.month + 1
+    end = datetime(next_year, next_month, 1, tzinfo=UTC)
+    return start, end
+
+
+def filter_month_sargable(df: DataFrame, month: str) -> DataFrame:
+    """
+    Filter `event_timestamp` using a SARGable half-open UTC range [start, end)
+    so Spark/Iceberg pushes predicates down to manifest partition & file bounds.
+    """
+    start_utc, end_utc = month_to_utc_bounds(month)
+    return df.filter(
+        (F.col("event_timestamp") >= F.lit(start_utc))
+        & (F.col("event_timestamp") < F.lit(end_utc))
+    )
 
 
 def deduplicate_events(df: DataFrame) -> DataFrame:
@@ -169,9 +200,7 @@ def run_sessionization(
     logger.info(f"Reading Bronze events from {src} (month filter={month or 'ALL'})")
     bronze_df = spark.table(src)
     if month:
-        bronze_df = bronze_df.filter(
-            F.date_format(F.col("event_timestamp"), "yyyy-MM") == F.lit(month)
-        )
+        bronze_df = filter_month_sargable(bronze_df, month)
 
     dedup_df = deduplicate_events(bronze_df)
     silver_df = calculate_session_boundaries(dedup_df, timeout_seconds=timeout_seconds)
@@ -185,7 +214,10 @@ def run_sessionization(
         .overwritePartitions()
     )
 
-    match_rate = evaluate_session_match_rate(spark.table(dst))
+    written_df = spark.table(dst)
+    if month:
+        written_df = filter_month_sargable(written_df, month)
+    match_rate = evaluate_session_match_rate(written_df)
     logger.info(f"Silver sessionization completed. Source session match rate: {match_rate:.4f}")
     return match_rate
 
