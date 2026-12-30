@@ -1,12 +1,7 @@
 """
 src/maintenance/iceberg_maintenance.py
 --------------------------------------
-AWS Well-Architected Cost Optimization & Performance Efficiency:
-Runs periodic Apache Iceberg maintenance procedures across lakehouse tables:
-1. rewrite_data_files (partition-scoped SARGable binpack compaction to prevent Small Files
-   degradation and avoid full-table executor OOMs on large multi-month tables)
-2. expire_snapshots (reclaim historical metadata/storage beyond retention window)
-3. remove_orphan_files (clean up unreferenced files from aborted jobs)
+Partition-scoped Apache Iceberg compaction, snapshot expiration, and orphan file cleanup.
 """
 
 from __future__ import annotations

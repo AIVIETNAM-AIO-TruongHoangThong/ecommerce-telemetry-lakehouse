@@ -1,13 +1,7 @@
 """
 src/ml/train.py
 ---------------
-Distributed Spark MLlib Conversion Prediction Training Engine:
-1. Loads Gold feature store from Apache Iceberg (lakehouse.mart_ml_features) or Parquet path.
-2. Applies temporal cutoff (< oot_cutoff_partition) to prevent future leakage.
-3. Applies stratified negative downsampling with inverse-probability sample weights.
-4. Fits scale-invariant Spark ML Pipeline: VectorAssembler -> GBTClassifier (no StandardScaler overhead).
-5. Evaluates validation ROC-AUC & PR-AUC on unweighted validation split.
-6. Persists PipelineModel to MinIO S3A (or local path) + optional MLflow tracking.
+Distributed Spark MLlib GBT conversion training with temporal OOT holdout and weighted downsampling.
 """
 
 from __future__ import annotations
@@ -30,6 +24,7 @@ from src.common.spark_session import get_spark_session
 from src.ml.feature_engineering import (
     get_feature_columns,
     prepare_ml_dataframe,
+    resolve_oot_cutoff,
     split_temporal_train_oot,
     stratified_downsample_with_weights,
 )
@@ -168,7 +163,8 @@ def train_model(
     feature_cols: list[str] | None = None,
     label_col: str = "is_purchased",
     weight_col: str = "sample_weight",
-    oot_cutoff: str | None = "2020-02",
+    oot_cutoff: str | None = None,
+    oot_holdout_months: int = 3,
     val_ratio: float = 0.2,
     negative_sample_fraction: float = 0.15,
     max_iter: int = 20,
@@ -181,8 +177,13 @@ def train_model(
     cols = feature_cols or get_feature_columns()
     prepared_df = prepare_ml_dataframe(df, feature_cols=cols, label_col=label_col)
 
-    if oot_cutoff and "data_partition" in prepared_df.columns:
-        train_pool_df, _ = split_temporal_train_oot(prepared_df, oot_cutoff_partition=oot_cutoff)
+    resolved_cutoff = resolve_oot_cutoff(
+        prepared_df, oot_cutoff=oot_cutoff, holdout_months=oot_holdout_months
+    )
+    if resolved_cutoff and "data_partition" in prepared_df.columns:
+        train_pool_df, _ = split_temporal_train_oot(
+            prepared_df, oot_cutoff_partition=resolved_cutoff
+        )
     else:
         train_pool_df = prepared_df
 
@@ -285,7 +286,7 @@ def train_model(
             "subsampling_rate": subsampling_rate,
             "negative_sample_fraction": negative_sample_fraction,
             "val_ratio": val_ratio,
-            "oot_cutoff": oot_cutoff or "none",
+            "oot_cutoff": resolved_cutoff or "none",
             "num_features": len(cols),
         },
         metrics=metrics,
@@ -314,7 +315,8 @@ def main() -> None:
     model_output = args.model_output or ml_cfg.get(
         "model_output", "s3a://ecommerce-lakehouse/models/gbt_conversion/latest"
     )
-    oot_cutoff = args.oot_cutoff or ml_cfg.get("oot_cutoff_partition", "2020-02")
+    oot_cutoff = args.oot_cutoff or ml_cfg.get("oot_cutoff_partition", "auto")
+    oot_holdout_months = int(ml_cfg.get("oot_holdout_months", 3))
     val_ratio = (
         args.val_ratio if args.val_ratio is not None else float(ml_cfg.get("val_ratio", 0.2))
     )
@@ -350,6 +352,7 @@ def main() -> None:
             label_col=label_col,
             weight_col=weight_col,
             oot_cutoff=oot_cutoff,
+            oot_holdout_months=oot_holdout_months,
             val_ratio=val_ratio,
             negative_sample_fraction=neg_frac,
             max_iter=max_iter,

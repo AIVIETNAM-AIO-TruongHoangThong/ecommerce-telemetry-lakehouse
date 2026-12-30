@@ -11,6 +11,11 @@ lakehouse:
     name: "${ICEBERG_CATALOG_NAME:-lakehouse}"
     type: "${ICEBERG_CATALOG_TYPE:-rest}"
     uri: "${ICEBERG_REST_URI:-http://iceberg-rest:8181}"
+  ingestion:
+    partition_start_date: "${PARTITION_START_DATE:-2019-10}"
+    # Leave empty for open-ended live monthly schedules; set YYYY-MM (exclusive) for bounded datasets.
+    partition_end_date: "${PARTITION_END_DATE:-2020-05}"
+    source_url_template: "${TELEMETRY_SOURCE_URL_TEMPLATE:-https://data.rees46.com/datasets/marketplace/{year_month_abbr}.csv.gz}"
   tables:
     bronze_events: "lakehouse.bronze_events"
     silver_events: "lakehouse.silver_events"

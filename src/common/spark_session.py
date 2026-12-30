@@ -1,11 +1,7 @@
 """
 src/common/spark_session.py
 ---------------------------
-Config-driven SparkSession builder for Apache Iceberg (REST Catalog) + MinIO S3A.
-Aligned with AWS Well-Architected Framework:
-- Security: Zero hardcoded MinIO credentials (reads env vars strictly in S3/REST mode).
-- Reliability: Iceberg REST Catalog for atomic ACID commits shared with Trino.
-- Performance & Sustainability: AQE enabled, ZSTD Parquet compression, pre-baked JAR detection.
+Config-driven SparkSession builder for Apache Iceberg (REST Catalog) and S3A storage.
 """
 
 from __future__ import annotations

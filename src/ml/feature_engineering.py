@@ -1,8 +1,7 @@
 """
 src/ml/feature_engineering.py
 -----------------------------
-Shared ML feature validation, null-imputation, stratified negative downsampling,
-and temporal train/OOT split utilities for the E-Commerce Conversion Prediction Engine.
+Feature preparation, stratified negative downsampling, and temporal train/OOT splitting.
 """
 
 from __future__ import annotations
@@ -39,9 +38,7 @@ def prepare_ml_dataframe(
     feature_cols: list[str] | None = None,
     label_col: str = "is_purchased",
 ) -> DataFrame:
-    """
-    Validate required ML columns, cast features & label to DoubleType, and fill nulls safely.
-    """
+    """Validate required columns, cast features and label to DoubleType, and impute nulls."""
     cols = feature_cols or get_feature_columns()
     missing = set(cols) - set(df.columns)
     if missing:
@@ -61,16 +58,45 @@ def prepare_ml_dataframe(
     return prepared
 
 
+def resolve_oot_cutoff(
+    df: DataFrame,
+    oot_cutoff: str | None,
+    holdout_months: int = 3,
+    partition_col: str = "data_partition",
+) -> str | None:
+    """
+    Resolve the temporal OOT cutoff partition.
+    Returns explicit 'YYYY-MM' as-is; when set to 'auto', holds out the latest `holdout_months`
+    distinct partitions discovered from `df`.
+    """
+    if oot_cutoff is None:
+        return None
+    normalized = oot_cutoff.strip()
+    if not normalized or normalized.lower() == "none":
+        return None
+    if normalized.lower() != "auto":
+        return normalized
+
+    if partition_col not in df.columns:
+        return None
+    partitions = sorted(
+        str(row[partition_col])
+        for row in df.select(partition_col).distinct().collect()
+        if row[partition_col] is not None
+    )
+    if len(partitions) <= holdout_months:
+        raise ValueError(
+            f"Cannot hold out {holdout_months} OOT partition(s) from only {len(partitions)} total partition(s)."
+        )
+    return partitions[-holdout_months]
+
+
 def split_temporal_train_oot(
     df: DataFrame,
-    oot_cutoff_partition: str = "2020-02",
+    oot_cutoff_partition: str,
     partition_col: str = "data_partition",
 ) -> tuple[DataFrame, DataFrame]:
-    """
-    Split Gold session feature store temporally to prevent future leakage:
-    - Train/Val window: data_partition < oot_cutoff_partition (e.g. 2019-10 .. 2020-01)
-    - Out-of-Time (OOT) test window: data_partition >= oot_cutoff_partition (e.g. 2020-02 .. 2020-04)
-    """
+    """Split sessions temporally into pre-cutoff train/val (< cutoff) and OOT (>= cutoff)."""
     if partition_col not in df.columns:
         raise ValueError(f"Partition column '{partition_col}' not found for temporal split.")
 
@@ -87,9 +113,8 @@ def stratified_downsample_with_weights(
     weight_col: str = "sample_weight",
 ) -> DataFrame:
     """
-    Keep 100% of positive (purchase) sessions and downsample majority negative sessions
-    with inverse-probability weights so tree models remain calibrated while significantly
-    reducing training memory and compute overhead on imbalanced clickstream data.
+    Keep 100% of positive rows (weight=1.0) and sample `negative_fraction` of negative rows
+    weighted by `1 / negative_fraction` to cut training footprint on imbalanced labels.
     """
     if negative_fraction >= 1.0:
         return df.withColumn(weight_col, F.lit(1.0))

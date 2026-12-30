@@ -26,5 +26,7 @@ models:
       +schema: lakehouse
 
 vars:
-  start_date: "2019-10-01"
-  oot_cutoff_date: "2020-02-01"
+  target_month: "2020-04"
+  month_start: "2020-04-01 00:00:00 UTC"
+  month_end: "2020-05-01 00:00:00 UTC"
+  unique_day_start: "2020-04-30 00:00:00 UTC"

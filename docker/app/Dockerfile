@@ -21,8 +21,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# Pre-bake Apache Iceberg 1.6.1 & Hadoop S3A JARs directly into the PySpark driver venv
-# so client-mode Spark jobs never download 346 MB from Maven Central at runtime.
+# Pre-bake Apache Iceberg 1.6.1 & Hadoop S3A JARs into the PySpark driver venv
+# to avoid runtime Maven downloads on client-mode job submission.
 RUN PYSPARK_JARS="$(/app/.venv/bin/python -c 'import os, pyspark; print(os.path.join(os.path.dirname(pyspark.__file__), "jars"))')" && \
     cd "${PYSPARK_JARS}" && \
     curl -fsSL -O https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-3.5_2.12/1.6.1/iceberg-spark-runtime-3.5_2.12-1.6.1.jar && \

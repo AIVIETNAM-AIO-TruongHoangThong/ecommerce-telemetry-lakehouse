@@ -1,7 +1,6 @@
 ml:
-  # Leak-free behavioral features (excludes total_events because
-  # total_events = view_count + cart_count + purchase_count leaks the label;
-  # excludes remove_count which is identically 0 in REES46 clickstream logs).
+  # Behavioral session features; excludes direct label aggregates (e.g. total_events)
+  # and zero-variance columns to prevent target leakage and redundant splits.
   feature_columns:
     - "session_duration_sec"
     - "hour_of_day_start"
@@ -15,18 +14,18 @@ ml:
 
   label_column: "is_purchased"
   weight_column: "sample_weight"
-  oot_cutoff_partition: "2020-02"
 
-  # Train / validation split on pre-OOT partitions (2019-10 .. 2020-01)
+  # Set to an explicit 'YYYY-MM' partition boundary or 'auto' to hold out the latest N months.
+  oot_cutoff_partition: "2020-02"
+  oot_holdout_months: 3
+
   train_ratio: 0.8
   val_ratio: 0.2
   random_seed: 42
 
-  # Stratified negative downsampling (keep 100% purchases + 15% non-purchases with inverse weight)
-  # Mitigates extreme class imbalance and reduces training footprint without degrading ranking metrics
+  # Keep 100% positives + sampled negatives weighted by 1 / negative_sample_fraction.
   negative_sample_fraction: 0.15
 
-  # GBTClassifier hyperparameters (memory-efficient distributed tree training)
   gbt:
     max_iter: 20
     max_depth: 5
@@ -34,7 +33,6 @@ ml:
     subsampling_rate: 0.8
     checkpoint_interval: 10
 
-  # Artifact & reporting paths (S3A for production, local path override supported)
   model_output: "${MINIO_MODELS_PATH:-s3a://ecommerce-lakehouse/models}/gbt_conversion/latest"
   metrics_output: "data/metrics/oot_evaluation.json"
   predictions_table: "lakehouse.gold_session_predictions"

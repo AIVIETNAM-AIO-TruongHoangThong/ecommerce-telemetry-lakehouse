@@ -1,61 +1,59 @@
 """
 orchestration/dagster_project/assets.py
 ---------------------------------------
-Software-Defined Assets for the E-Commerce Telemetry Lakehouse:
-- Monthly partitioned Bronze ingestion -> Silver sessionization -> Gold dbt-trino marts & tests
-- Spark MLlib GBT training -> Out-of-Time evaluation & Iceberg predictions
-- Scheduled Apache Iceberg maintenance (partition-scoped compaction + expire_snapshots + orphan cleanup)
+Software-Defined Assets for the Medallion Lakehouse & ML pipeline.
 """
 
 import json
 import os
 import subprocess
 import sys
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from dagster import (
     AssetExecutionContext,
     AssetIn,
-    StaticPartitionsDefinition,
+    MonthlyPartitionsDefinition,
     asset,
 )
 
+from src.common.config import load_lakehouse_config
 from src.processing.sessionizer import month_to_utc_bounds
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DBT_PROJECT_DIR = PROJECT_ROOT / "dbt_ecommerce"
 SCRATCH_DIR = PROJECT_ROOT / "data" / "scratch"
 
-# 7 months of REES46 e-commerce clickstream telemetry (Oct 2019 - Apr 2020)
-MONTHLY_PARTITIONS = StaticPartitionsDefinition(
-    [
-        "2019-Oct",
-        "2019-Nov",
-        "2019-Dec",
-        "2020-Jan",
-        "2020-Feb",
-        "2020-Mar",
-        "2020-Apr",
-    ]
-)
 
-_MONTH_TO_YYYY_MM = {
-    "2019-Oct": "2019-10",
-    "2019-Nov": "2019-11",
-    "2019-Dec": "2019-12",
-    "2020-Jan": "2020-01",
-    "2020-Feb": "2020-02",
-    "2020-Mar": "2020-03",
-    "2020-Apr": "2020-04",
-}
+def _build_monthly_partitions() -> MonthlyPartitionsDefinition:
+    ingest_cfg = load_lakehouse_config().get("ingestion", {})
+    raw_start = (ingest_cfg.get("partition_start_date") or "2019-10").strip()
+    raw_end = (ingest_cfg.get("partition_end_date") or "").strip()
+    return MonthlyPartitionsDefinition(
+        start_date=raw_start[:7],
+        end_date=raw_end[:7] if raw_end else None,
+        fmt="%Y-%m",
+        timezone="UTC",
+    )
+
+
+MONTHLY_PARTITIONS = _build_monthly_partitions()
+
+
+def format_source_url(partition_yyyy_mm: str, url_template: str) -> str:
+    dt = datetime.strptime(partition_yyyy_mm, "%Y-%m")
+    return url_template.format(
+        partition=partition_yyyy_mm,
+        year=dt.strftime("%Y"),
+        month=dt.strftime("%m"),
+        month_abbr=dt.strftime("%b"),
+        year_month_abbr=dt.strftime("%Y-%b"),
+    )
 
 
 def build_dbt_month_vars(yyyy_mm: str) -> dict[str, str]:
-    """
-    Build SARGable half-open UTC [month_start, month_end) and 1-day uniqueness window
-    variables for partition-scoped O(N) dbt incremental runs and data quality tests.
-    """
+    """Build half-open UTC [month_start, month_end) and 1-day uniqueness window vars for dbt."""
     start_dt, end_dt = month_to_utc_bounds(yyyy_mm)
     unique_day_dt = end_dt - timedelta(days=1)
     return {
@@ -86,8 +84,7 @@ def _run_subprocess(
     if result.returncode != 0:
         stderr = result.stderr or ""
         if len(stderr) > 8000:
-            # Preserve exception summary lines alongside the tail so Spark stack traces
-            # do not hide the root Caused by / Exception header.
+            # Keep root Exception / Caused by lines alongside the tail so JVM stack traces remain readable.
             error_lines = [
                 line
                 for line in stderr.splitlines()
@@ -105,16 +102,23 @@ def _run_subprocess(
 @asset(
     partitions_def=MONTHLY_PARTITIONS,
     group_name="acquisition",
-    description="Downloads monthly REES46 .csv.gz telemetry file using 16-thread HTTP Range downloader.",
+    description="Downloads monthly raw telemetry archive using parallel HTTP Range requests.",
 )
 def raw_telemetry_file(context: AssetExecutionContext) -> str:
-    month = context.partition_key
-    target_file = SCRATCH_DIR / f"{month}.csv.gz"
+    yyyy_mm = context.partition_key
+    ingest_cfg = load_lakehouse_config().get("ingestion", {})
+    url_template = ingest_cfg.get(
+        "source_url_template",
+        "https://data.rees46.com/datasets/marketplace/{year_month_abbr}.csv.gz",
+    )
+    url = format_source_url(yyyy_mm, url_template)
+    filename = url.rsplit("/", 1)[-1]
+    target_file = SCRATCH_DIR / filename
+
     if target_file.exists():
         context.log.info(f"Reusing existing local file: {target_file}")
         return str(target_file)
 
-    url = f"https://data.rees46.com/datasets/marketplace/{month}.csv.gz"
     _run_subprocess(
         [
             sys.executable,
@@ -133,7 +137,7 @@ def raw_telemetry_file(context: AssetExecutionContext) -> str:
     partitions_def=MONTHLY_PARTITIONS,
     ins={"raw_file_path": AssetIn(key="raw_telemetry_file")},
     group_name="bronze",
-    description="Idempotently ingests raw monthly CSV.GZ into Iceberg lakehouse.bronze_events + DLQ.",
+    description="Idempotently ingests raw monthly archive into Iceberg bronze_events + DLQ.",
 )
 def bronze_events(context: AssetExecutionContext, raw_file_path: str) -> str:
     _run_subprocess(
@@ -154,10 +158,10 @@ def bronze_events(context: AssetExecutionContext, raw_file_path: str) -> str:
     partitions_def=MONTHLY_PARTITIONS,
     deps=[bronze_events],
     group_name="silver",
-    description="Runs PySpark 30-min Window Sessionizer into Iceberg lakehouse.silver_events.",
+    description="Runs PySpark 30-min Window Sessionizer into Iceberg silver_events.",
 )
 def silver_events(context: AssetExecutionContext) -> str:
-    yyyy_mm = _MONTH_TO_YYYY_MM[context.partition_key]
+    yyyy_mm = context.partition_key
     _run_subprocess(
         [
             sys.executable,
@@ -190,7 +194,7 @@ def gold_dbt_marts(context: AssetExecutionContext) -> str:
             context,
         )
 
-    yyyy_mm = _MONTH_TO_YYYY_MM[context.partition_key]
+    yyyy_mm = context.partition_key
     dbt_vars = json.dumps(build_dbt_month_vars(yyyy_mm))
 
     _run_subprocess(
@@ -225,7 +229,7 @@ def gold_dbt_marts(context: AssetExecutionContext) -> str:
 @asset(
     deps=[gold_dbt_marts],
     group_name="ml",
-    description="Trains distributed Spark MLlib GBTClassifier on pre-OOT Gold features and persists to MinIO.",
+    description="Trains distributed Spark MLlib GBTClassifier on pre-OOT Gold features.",
 )
 def gbt_conversion_model(context: AssetExecutionContext) -> str:
     _run_subprocess([sys.executable, "-m", "src.ml.train"], context)
@@ -235,7 +239,7 @@ def gbt_conversion_model(context: AssetExecutionContext) -> str:
 @asset(
     deps=[gbt_conversion_model, gold_dbt_marts],
     group_name="ml",
-    description="Evaluates OOT conversion performance, detects drift, and writes Iceberg gold_session_predictions.",
+    description="Evaluates OOT conversion performance, tracks drift, and writes gold_session_predictions.",
 )
 def gold_session_predictions(context: AssetExecutionContext) -> str:
     _run_subprocess([sys.executable, "-m", "src.ml.evaluate_oot"], context)
@@ -245,7 +249,7 @@ def gold_session_predictions(context: AssetExecutionContext) -> str:
 @asset(
     deps=[gold_session_predictions],
     group_name="maintenance",
-    description="Runs partition-scoped Apache Iceberg compaction, snapshot expiration, and orphan file cleanup.",
+    description="Runs partition-scoped Iceberg compaction, snapshot expiration, and orphan cleanup.",
 )
 def iceberg_table_maintenance(context: AssetExecutionContext) -> str:
     _run_subprocess([sys.executable, "-m", "src.maintenance.iceberg_maintenance"], context)

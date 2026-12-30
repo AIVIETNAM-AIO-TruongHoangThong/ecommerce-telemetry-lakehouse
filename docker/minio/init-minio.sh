@@ -12,10 +12,10 @@ BUCKET="${MINIO_BUCKET:-ecommerce-lakehouse}"
 # Create lakehouse bucket idempotently
 mc mb --ignore-existing "local/${BUCKET}"
 
-# Cost Optimization (AWS WAF): Expire DLQ quarantined files automatically after 30 days
+# Expire quarantined DLQ files automatically after 30 days
 mc ilm rule add --prefix "dlq/" --expire-days 30 "local/${BUCKET}" >/dev/null 2>&1 || true
 
-# Security (AWS WAF Least Privilege): Create scoped service user for Lakehouse apps
+# Provision bucket-scoped service user for Lakehouse applications
 if [ -n "${MINIO_APP_ACCESS_KEY:-}" ] && [ -n "${MINIO_APP_SECRET_KEY:-}" ]; then
     cat > /tmp/lakehouse-policy.json <<EOF
 {

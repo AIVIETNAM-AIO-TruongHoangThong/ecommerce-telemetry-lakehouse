@@ -20,6 +20,7 @@ from src.ml.evaluate_oot import (
 from src.ml.feature_engineering import (
     get_feature_columns,
     prepare_ml_dataframe,
+    resolve_oot_cutoff,
     split_temporal_train_oot,
     stratified_downsample_with_weights,
 )
@@ -67,7 +68,10 @@ def test_feature_columns_exclude_target_leakage():
 
 def test_temporal_split_prevents_leakage(spark):
     df = _build_synthetic_gold_features(spark)
-    train_df, oot_df = split_temporal_train_oot(df, oot_cutoff_partition="2020-02")
+    auto_cutoff = resolve_oot_cutoff(df, oot_cutoff="auto", holdout_months=2)
+    assert auto_cutoff == "2020-02"
+
+    train_df, oot_df = split_temporal_train_oot(df, oot_cutoff_partition=auto_cutoff)
 
     train_parts = {
         r["data_partition"] for r in train_df.select("data_partition").distinct().collect()

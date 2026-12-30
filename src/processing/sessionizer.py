@@ -1,11 +1,7 @@
 """
 src/processing/sessionizer.py
 -----------------------------
-Silver Layer Distributed Sessionization Engine (PySpark Window Functions):
-1. Deduplicates raw Bronze events by natural composite key.
-2. Reconstructs deterministic user sessions using a 30-minute inactivity timeout.
-3. Evaluates alignment rate against upstream source user_session UUIDs.
-4. Commits idempotently (overwritePartitions) to Iceberg lakehouse.silver_events.
+Silver layer distributed sessionization using PySpark 30-minute inactivity windows.
 """
 
 from __future__ import annotations

@@ -4,8 +4,7 @@ spark:
   driver_memory: "${SPARK_DRIVER_MEMORY:-1536m}"
   executor_memory: "${SPARK_EXECUTOR_MEMORY:-4g}"
   executor_cores: 3
-  # 128 shuffle partitions avoids per-task OOM on 60M-row monthly sessionization;
-  # AQE coalescePartitions automatically shrinks partitions on small batches.
+  # AQE coalescePartitions automatically shrinks shuffle partitions on smaller batches.
   shuffle_partitions: 128
   memory_fraction: 0.6
   memory_storage_fraction: 0.2

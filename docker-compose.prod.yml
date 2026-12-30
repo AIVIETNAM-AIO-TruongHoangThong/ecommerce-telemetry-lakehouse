@@ -1,10 +1,7 @@
 # ==============================================================================
-# Production Container Deployment Stack (AWS Well-Architected Framework)
-# - Shared Storage Pattern: Connects to an existing external MinIO / S3 endpoint
-#   by default (enable local bundled MinIO via `--profile bundled-minio`).
-# - Security: Internal-only database/catalog/compute ports; least-privilege S3 keys.
-# - Reliability: Healthchecks, restart policies, isolated logical DBs.
-# - Cost Optimization: Right-sized container resource limits; optional MLflow profile.
+# Production Container Stack
+# - Connects to an external S3 / MinIO endpoint by default (`--profile bundled-minio` for local MinIO).
+# - Internal-only database, catalog, query, and compute ports on `lakehouse-internal`.
 # ==============================================================================
 
 services:

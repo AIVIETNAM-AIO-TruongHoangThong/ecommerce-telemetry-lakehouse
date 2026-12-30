@@ -1,12 +1,7 @@
 """
 src/ml/evaluate_oot.py
 ----------------------
-Out-of-Time (OOT) Batch Inference, Temporal Validation & Concept Drift Engine:
-1. Loads persisted PipelineModel from MinIO S3A (or local path).
-2. Runs distributed batch inference on OOT partitions (>= oot_cutoff_partition).
-3. Computes ROC-AUC, PR-AUC, Feature Importances, and Monthly Conversion Drift.
-4. Writes session predictions to Iceberg `lakehouse.gold_session_predictions`.
-5. Writes evaluation metrics to Iceberg `lakehouse.gold_ml_metrics` and JSON report.
+Out-of-Time (OOT) batch inference, evaluation metrics, and monthly calibration drift tracking.
 """
 
 from __future__ import annotations
@@ -28,6 +23,7 @@ from src.common.spark_session import get_spark_session
 from src.ml.feature_engineering import (
     get_feature_columns,
     prepare_ml_dataframe,
+    resolve_oot_cutoff,
     split_temporal_train_oot,
 )
 
@@ -266,7 +262,8 @@ def main() -> None:
     tables = lh_cfg.get("tables", {})
     feature_cols = get_feature_columns()
     label_col = ml_cfg.get("label_column", "is_purchased")
-    oot_cutoff = args.oot_cutoff or ml_cfg.get("oot_cutoff_partition", "2020-02")
+    oot_cutoff = args.oot_cutoff or ml_cfg.get("oot_cutoff_partition", "auto")
+    oot_holdout_months = int(ml_cfg.get("oot_holdout_months", 3))
 
     model_path = args.model_path or ml_cfg.get(
         "model_output", "s3a://ecommerce-lakehouse/models/gbt_conversion/latest"
@@ -288,8 +285,11 @@ def main() -> None:
             raw_df = spark.table(_qualify(input_table, catalog_name))
 
         prepared_df = prepare_ml_dataframe(raw_df, feature_cols=feature_cols, label_col=label_col)
-        if oot_cutoff and "data_partition" in prepared_df.columns:
-            _, oot_df = split_temporal_train_oot(prepared_df, oot_cutoff_partition=oot_cutoff)
+        resolved_cutoff = resolve_oot_cutoff(
+            prepared_df, oot_cutoff=oot_cutoff, holdout_months=oot_holdout_months
+        )
+        if resolved_cutoff and "data_partition" in prepared_df.columns:
+            _, oot_df = split_temporal_train_oot(prepared_df, oot_cutoff_partition=resolved_cutoff)
         else:
             oot_df = prepared_df
 

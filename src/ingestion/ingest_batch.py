@@ -1,10 +1,7 @@
 """
 src/ingestion/ingest_batch.py
 -----------------------------
-Well-Architected Bronze Batch Ingestion Engine:
-- Reliability: Explicit RAW_EVENT_SCHEMA, PERMISSIVE DLQ with error reasons, idempotent partition overwrite.
-- Performance: Single-pass persist when DLQ is enabled, sortWithinPartitions by event_timestamp, ZSTD Parquet.
-- Cost Optimization: Optional --cleanup-source to reclaim scratch NVMe space after successful Iceberg commit.
+Idempotent Bronze batch ingestion into Apache Iceberg with Dead Letter Queue (DLQ) routing.
 """
 
 from __future__ import annotations
@@ -200,7 +197,7 @@ def write_to_dlq(df: DataFrame, dlq_dir: str, batch_tag: str) -> int:
     "--cleanup-source",
     is_flag=True,
     default=False,
-    help="Delete local scratch file after successful Iceberg commit (Cost Optimization).",
+    help="Delete local scratch file after successful Iceberg commit.",
 )
 @click.option(
     "--partitions",
