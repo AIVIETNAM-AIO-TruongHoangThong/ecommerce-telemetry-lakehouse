@@ -16,11 +16,13 @@ import argparse
 import os
 from datetime import UTC, datetime
 
+from pyspark import StorageLevel
 from pyspark.ml import Pipeline, PipelineModel
 from pyspark.ml.classification import GBTClassifier
 from pyspark.ml.evaluation import BinaryClassificationEvaluator
 from pyspark.ml.feature import VectorAssembler
 from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from src.common.config import load_lakehouse_config, load_ml_config
 from src.common.logger import get_logger
@@ -184,16 +186,52 @@ def train_model(
     else:
         train_pool_df = prepared_df
 
-    raw_train_df, val_df = split_data(train_pool_df, val_ratio=val_ratio, seed=seed)
+    # Single-pass deterministic hash split + training negative downsampling materialized
+    # into MEMORY_AND_DISK. Eliminates randomSplit's full-partition Sort and decouples
+    # iterative GBT stages + validation from Iceberg S3FileIO connection pool lifecycles.
+    bounded_val_ratio = max(0.01, min(0.99, val_ratio))
+    bounded_neg_frac = max(0.001, min(1.0, negative_sample_fraction))
+    neg_weight = 1.0 / bounded_neg_frac
 
-    # Downsample only the training split; keep validation split untouched for true metric evaluation
-    train_df = stratified_downsample_with_weights(
-        raw_train_df,
-        label_col=label_col,
-        negative_fraction=negative_sample_fraction,
-        seed=seed,
-        weight_col=weight_col,
-    )
+    if "computed_session_id" in train_pool_df.columns:
+        val_threshold = int(round(bounded_val_ratio * 10_000))
+        is_val_expr = (
+            F.pmod(
+                F.abs(F.xxhash64(F.col("computed_session_id"), F.lit(seed))),
+                F.lit(10_000),
+            )
+            < F.lit(val_threshold)
+        )
+        selected_cols = [*cols, label_col]
+        pool_with_flags = train_pool_df.withColumn("_is_val", is_val_expr).filter(
+            F.col("_is_val")
+            | (F.col(label_col) >= 1.0)
+            | (F.rand(seed) < F.lit(bounded_neg_frac))
+        )
+        if weight_col:
+            pool_with_flags = pool_with_flags.withColumn(
+                weight_col,
+                F.when(F.col("_is_val") | (F.col(label_col) >= 1.0), F.lit(1.0)).otherwise(
+                    F.lit(neg_weight)
+                ),
+            )
+            selected_cols.append(weight_col)
+        materialized_pool = pool_with_flags.select(*selected_cols, "_is_val").persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        train_df = materialized_pool.filter(~F.col("_is_val")).drop("_is_val")
+        val_df = materialized_pool.filter(F.col("_is_val")).drop("_is_val")
+    else:
+        raw_train_df, raw_val_df = split_data(train_pool_df, val_ratio=bounded_val_ratio, seed=seed)
+        train_df = stratified_downsample_with_weights(
+            raw_train_df,
+            label_col=label_col,
+            negative_fraction=bounded_neg_frac,
+            seed=seed,
+            weight_col=weight_col or "sample_weight",
+        ).persist(StorageLevel.MEMORY_AND_DISK)
+        val_df = raw_val_df.persist(StorageLevel.DISK_ONLY)
+        materialized_pool = None
 
     if checkpoint_interval > 0:
         checkpoint_dir = (
@@ -215,15 +253,31 @@ def train_model(
         seed=seed,
     )
 
-    logger.info(
-        f"Fitting GBTClassifier pipeline (max_iter={max_iter}, max_depth={max_depth}, "
-        f"max_bins={max_bins}, neg_sample_frac={negative_sample_fraction}, features={len(cols)})..."
-    )
-    fitted_model = pipeline.fit(train_df)
+    try:
+        if materialized_pool is not None:
+            cached_rows = materialized_pool.count()
+            logger.info(
+                f"Materialized single-pass train+val pool ({cached_rows:,} rows) into MEMORY_AND_DISK."
+            )
+        else:
+            cached_rows = train_df.count()
+            logger.info(f"Materialized downsampled train split ({cached_rows:,} rows).")
 
-    val_predictions = fitted_model.transform(val_df)
-    metrics = evaluate_validation(val_predictions, label_col=label_col)
-    logger.info(f"Validation metrics: {metrics}")
+        logger.info(
+            f"Fitting GBTClassifier pipeline (max_iter={max_iter}, max_depth={max_depth}, "
+            f"max_bins={max_bins}, neg_sample_frac={negative_sample_fraction}, features={len(cols)})..."
+        )
+        fitted_model = pipeline.fit(train_df)
+
+        val_predictions = fitted_model.transform(val_df)
+        metrics = evaluate_validation(val_predictions, label_col=label_col)
+        logger.info(f"Validation metrics: {metrics}")
+    finally:
+        if materialized_pool is not None:
+            materialized_pool.unpersist()
+        else:
+            train_df.unpersist()
+            val_df.unpersist()
 
     logger.info(f"Saving PipelineModel to {model_output}")
     fitted_model.write().overwrite().save(model_output)

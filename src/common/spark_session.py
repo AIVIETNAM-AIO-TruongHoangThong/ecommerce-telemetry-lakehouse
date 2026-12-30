@@ -111,6 +111,16 @@ def get_spark_session(
             .config(f"spark.sql.catalog.{resolved_catalog}.s3.access-key-id", access_key)
             .config(f"spark.sql.catalog.{resolved_catalog}.s3.secret-access-key", secret_key)
             .config(f"spark.sql.catalog.{resolved_catalog}.client.region", resolved_region)
+            # Harden Iceberg S3FileIO Apache HTTP pool and retries for multi-task Spark scans
+            .config(
+                f"spark.sql.catalog.{resolved_catalog}.http-client.apache.max-connections",
+                "200",
+            )
+            .config(
+                f"spark.sql.catalog.{resolved_catalog}.http-client.apache.connection-acquisition-timeout-ms",
+                "60000",
+            )
+            .config(f"spark.sql.catalog.{resolved_catalog}.s3.retry.num-retries", "10")
             # Also configure Hadoop S3A for DLQ Parquet and Spark MLlib model persistence
             .config("spark.hadoop.fs.s3a.endpoint", resolved_endpoint)
             .config("spark.hadoop.fs.s3a.access.key", access_key)

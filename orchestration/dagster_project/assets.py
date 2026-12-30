@@ -78,7 +78,21 @@ def _run_subprocess(
     if result.stdout:
         context.log.info(result.stdout[-4000:])
     if result.returncode != 0:
-        context.log.error(result.stderr[-4000:])
+        stderr = result.stderr or ""
+        if len(stderr) > 8000:
+            # Preserve exception summary lines alongside the tail so Spark stack traces
+            # do not hide the root Caused by / Exception header.
+            error_lines = [
+                line
+                for line in stderr.splitlines()
+                if any(tok in line for tok in ("Exception", "Error:", "Caused by:", "ERROR"))
+            ]
+            summary = "\n".join(error_lines[-30:])
+            context.log.error(
+                f"--- Key error lines ---\n{summary}\n--- stderr tail ---\n{stderr[-5000:]}"
+            )
+        else:
+            context.log.error(stderr)
         raise RuntimeError(f"Command failed (exit {result.returncode}): {' '.join(cmd)}")
 
 
