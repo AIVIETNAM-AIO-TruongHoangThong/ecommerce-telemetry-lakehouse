@@ -17,7 +17,8 @@ fi
 if [ "${1:-}" = "dagster-webserver" ] && [ -n "${DAGSTER_UI_PASSWORD:-}" ]; then
   UI_USER="${DAGSTER_UI_USERNAME:-admin}"
   htpasswd -bc /etc/nginx/.htpasswd "${UI_USER}" "${DAGSTER_UI_PASSWORD}" >/dev/null 2>&1
-  chmod 600 /etc/nginx/.htpasswd
+  chown root:www-data /etc/nginx/.htpasswd
+  chmod 640 /etc/nginx/.htpasswd
 
   cat >/etc/nginx/nginx.conf <<'EOF'
 worker_processes 1;
