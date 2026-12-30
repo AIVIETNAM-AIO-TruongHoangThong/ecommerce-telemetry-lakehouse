@@ -21,6 +21,7 @@ if [ "${1:-}" = "dagster-webserver" ] && [ -n "${DAGSTER_UI_PASSWORD:-}" ]; then
   chmod 640 /etc/nginx/.htpasswd
 
   cat >/etc/nginx/nginx.conf <<'EOF'
+user www-data;
 worker_processes 1;
 pid /tmp/nginx.pid;
 error_log /dev/stderr warn;
