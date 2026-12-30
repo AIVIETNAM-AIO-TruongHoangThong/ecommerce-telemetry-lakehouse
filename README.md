@@ -153,7 +153,23 @@ The stack is packaged as a platform-agnostic production Compose manifest ([docke
 
 ---
 
-## 6. Code Quality & Testing
+## 6. Verified Production Run & Out-of-Time ML Benchmark
+
+Full end-to-end execution across all 7 monthly REES46 partitions (`2019-10` → `2020-04`):
+
+- **Medallion Volumes:** `411,709,736` Bronze events → `410,104,956` clean Gold `fct_events` → `73,483,512` monthly-scoped sessions (`41.8M` training `2019-10..2020-01`, `31.67M` Out-of-Time test `2020-02..2020-04`).
+- **Target Leakage Audit (`gbt-v1` vs `gbt-v2-leakfree`):** Inspecting `gbt-v1` feature importances revealed algebraic target leakage (`total_events = view_count + cart_count + purchase_count`) inflating OOT PR-AUC to `0.9387`. Removing `total_events` and zero-variance `remove_count` (guarded by `test_feature_columns_exclude_target_leakage`) yielded realistic production performance:
+
+| Model Version | OOT Sessions (`2020-02..04`) | Actual Conversion | ROC-AUC | PR-AUC | Top Features |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| `gbt-v1` *(with leakage)* | `31,666,071` | `7.00%` | `0.9955` | `0.9387` | `view_count`, `cart_count`, `total_events` |
+| **`gbt-v2-leakfree`** | **`31,666,071`** | **`7.00%`** | **`0.9794`** | **`0.7201`** *(10.3× baseline)* | **`cart_count` (65.0%), `view_count` (10.9%), `session_duration_sec` (10.6%)** |
+
+- **Monthly Concept Drift (`gbt-v2-leakfree`):** Calibration gap stays steady at `+3.77%` (`2020-02`) and `+3.34%` (`2020-03`), then widens to **`+4.58%` in `2020-04`** (COVID-19 lockdown shock where cart browsing rose while actual checkout conversion dropped to `6.63%`).
+
+---
+
+## 7. Code Quality & Testing
 
 ```bash
 make install   # uv sync --dev
