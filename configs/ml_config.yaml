@@ -1,12 +1,13 @@
 ml:
+  # Leak-free behavioral features (excludes total_events because
+  # total_events = view_count + cart_count + purchase_count leaks the label;
+  # excludes remove_count which is identically 0 in REES46 clickstream logs).
   feature_columns:
     - "session_duration_sec"
     - "hour_of_day_start"
     - "day_of_week_start"
-    - "total_events"
     - "view_count"
     - "cart_count"
-    - "remove_count"
     - "distinct_products"
     - "distinct_categories"
     - "avg_price_viewed"

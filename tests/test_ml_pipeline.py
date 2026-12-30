@@ -57,6 +57,14 @@ def _build_synthetic_gold_features(spark):
     return spark.createDataFrame(rows)
 
 
+def test_feature_columns_exclude_target_leakage():
+    cols = set(get_feature_columns())
+    assert "total_events" not in cols
+    assert "purchase_count" not in cols
+    assert "is_purchased" not in cols
+    assert {"view_count", "cart_count", "session_duration_sec"} <= cols
+
+
 def test_temporal_split_prevents_leakage(spark):
     df = _build_synthetic_gold_features(spark)
     train_df, oot_df = split_temporal_train_oot(df, oot_cutoff_partition="2020-02")

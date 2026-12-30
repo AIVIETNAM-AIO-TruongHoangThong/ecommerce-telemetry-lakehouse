@@ -66,7 +66,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--model-version",
         type=str,
-        default="gbt-v1",
+        default="gbt-v2-leakfree",
         help="Version tag attached to predictions and metrics.",
     )
     return parser.parse_args(argv)
