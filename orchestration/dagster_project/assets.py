@@ -2,16 +2,16 @@
 orchestration/dagster_project/assets.py
 ---------------------------------------
 Software-Defined Assets for the E-Commerce Telemetry Lakehouse:
-- Monthly partitioned Bronze ingestion -> Silver sessionization
-- Gold dbt-trino build & tests (fct_events, mart_ml_features)
+- Monthly partitioned Bronze ingestion -> Silver sessionization -> Gold dbt-trino marts & tests
 - Spark MLlib GBT training -> Out-of-Time evaluation & Iceberg predictions
-- Scheduled Apache Iceberg maintenance (compaction + expire_snapshots + orphan cleanup)
+- Scheduled Apache Iceberg maintenance (partition-scoped compaction + expire_snapshots + orphan cleanup)
 """
 
 import json
 import os
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 from dagster import (
@@ -20,6 +20,8 @@ from dagster import (
     StaticPartitionsDefinition,
     asset,
 )
+
+from src.processing.sessionizer import month_to_utc_bounds
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DBT_PROJECT_DIR = PROJECT_ROOT / "dbt_ecommerce"
@@ -49,15 +51,19 @@ _MONTH_TO_YYYY_MM = {
 }
 
 
-_DBT_MONTHLY_WINDOWS = [
-    ("2019-10", "2019-10-01 00:00:00 UTC", "2019-11-01 00:00:00 UTC"),
-    ("2019-11", "2019-11-01 00:00:00 UTC", "2019-12-01 00:00:00 UTC"),
-    ("2019-12", "2019-12-01 00:00:00 UTC", "2020-01-01 00:00:00 UTC"),
-    ("2020-01", "2020-01-01 00:00:00 UTC", "2020-02-01 00:00:00 UTC"),
-    ("2020-02", "2020-02-01 00:00:00 UTC", "2020-03-01 00:00:00 UTC"),
-    ("2020-03", "2020-03-01 00:00:00 UTC", "2020-04-01 00:00:00 UTC"),
-    ("2020-04", "2020-04-01 00:00:00 UTC", "2020-05-01 00:00:00 UTC"),
-]
+def build_dbt_month_vars(yyyy_mm: str) -> dict[str, str]:
+    """
+    Build SARGable half-open UTC [month_start, month_end) and 1-day uniqueness window
+    variables for partition-scoped O(N) dbt incremental runs and data quality tests.
+    """
+    start_dt, end_dt = month_to_utc_bounds(yyyy_mm)
+    unique_day_dt = end_dt - timedelta(days=1)
+    return {
+        "target_month": yyyy_mm,
+        "month_start": start_dt.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "month_end": end_dt.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "unique_day_start": unique_day_dt.strftime("%Y-%m-%d %H:%M:%S UTC"),
+    }
 
 
 def _run_subprocess(
@@ -166,9 +172,10 @@ def silver_events(context: AssetExecutionContext) -> str:
 
 
 @asset(
+    partitions_def=MONTHLY_PARTITIONS,
     deps=[silver_events],
     group_name="gold",
-    description="Executes dbt build on Trino to materialize fct_events and mart_ml_features with data quality tests.",
+    description="Materializes and tests monthly Gold partition in fct_events and mart_ml_features via dbt-trino.",
 )
 def gold_dbt_marts(context: AssetExecutionContext) -> str:
     profiles_dir = str(DBT_PROJECT_DIR)
@@ -177,38 +184,42 @@ def gold_dbt_marts(context: AssetExecutionContext) -> str:
     if not profile_file.exists() and template_file.exists():
         profile_file.write_text(template_file.read_text(encoding="utf-8"), encoding="utf-8")
 
-    _run_subprocess(
-        ["dbt", "deps", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
-        context,
-    )
-    # Process Gold incremental models one SARGable UTC month at a time so Trino uses
-    # Iceberg partition pruning and stays comfortably within bounded single-node memory.
-    for target_month, month_start, month_end in _DBT_MONTHLY_WINDOWS:
-        dbt_vars = json.dumps(
-            {
-                "target_month": target_month,
-                "month_start": month_start,
-                "month_end": month_end,
-            }
-        )
+    if not (DBT_PROJECT_DIR / "dbt_packages").exists():
         _run_subprocess(
-            [
-                "dbt",
-                "run",
-                "--project-dir",
-                str(DBT_PROJECT_DIR),
-                "--profiles-dir",
-                profiles_dir,
-                "--vars",
-                dbt_vars,
-            ],
+            ["dbt", "deps", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
             context,
         )
+
+    yyyy_mm = _MONTH_TO_YYYY_MM[context.partition_key]
+    dbt_vars = json.dumps(build_dbt_month_vars(yyyy_mm))
+
     _run_subprocess(
-        ["dbt", "test", "--project-dir", str(DBT_PROJECT_DIR), "--profiles-dir", profiles_dir],
+        [
+            "dbt",
+            "run",
+            "--project-dir",
+            str(DBT_PROJECT_DIR),
+            "--profiles-dir",
+            profiles_dir,
+            "--vars",
+            dbt_vars,
+        ],
         context,
     )
-    return "lakehouse.mart_ml_features"
+    _run_subprocess(
+        [
+            "dbt",
+            "test",
+            "--project-dir",
+            str(DBT_PROJECT_DIR),
+            "--profiles-dir",
+            profiles_dir,
+            "--vars",
+            dbt_vars,
+        ],
+        context,
+    )
+    return f"lakehouse.mart_ml_features[{yyyy_mm}]"
 
 
 @asset(
@@ -234,7 +245,7 @@ def gold_session_predictions(context: AssetExecutionContext) -> str:
 @asset(
     deps=[gold_session_predictions],
     group_name="maintenance",
-    description="Runs Apache Iceberg compaction, snapshot expiration, and orphan file cleanup.",
+    description="Runs partition-scoped Apache Iceberg compaction, snapshot expiration, and orphan file cleanup.",
 )
 def iceberg_table_maintenance(context: AssetExecutionContext) -> str:
     _run_subprocess([sys.executable, "-m", "src.maintenance.iceberg_maintenance"], context)

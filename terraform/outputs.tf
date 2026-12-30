@@ -30,3 +30,14 @@ output "trino_url" {
     : null
   )
 }
+
+output "dagster_ui_username" {
+  description = "HTTP Basic Authentication username for the Dagster Web UI."
+  value       = var.dagster_ui_username
+}
+
+output "dagster_ui_password" {
+  description = "HTTP Basic Authentication password for the Dagster Web UI (retrieve via `terraform output -raw dagster_ui_password`)."
+  value       = coalesce(var.dagster_ui_password, random_password.dagster_ui.result)
+  sensitive   = true
+}

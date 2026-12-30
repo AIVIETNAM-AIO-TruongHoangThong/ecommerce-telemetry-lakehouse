@@ -1,5 +1,21 @@
-# Limit concurrent pipeline runs to 1 to prevent compute contention
-# between distributed Spark jobs and Trino queries on shared hosts.
+# Production / Docker Compose Dagster instance configuration:
+# - Persists runs, event logs, and schedule state in isolated PostgreSQL DB (`dagster_meta`)
+#   rather than shared SQLite on Docker volumes (eliminating multi-process lock contention).
+# - Serializes concurrent pipeline runs (`max_concurrent_runs: 1`) to prevent
+#   distributed Spark jobs and Trino queries from contending for host memory.
+storage:
+  postgres:
+    postgres_db:
+      username:
+        env: POSTGRES_USER
+      password:
+        env: POSTGRES_PASSWORD
+      hostname:
+        env: POSTGRES_HOST
+      db_name:
+        env: DAGSTER_POSTGRES_DB
+      port: 5432
+
 run_coordinator:
   module: dagster._core.run_coordinator
   class: QueuedRunCoordinator

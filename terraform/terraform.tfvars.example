@@ -26,5 +26,8 @@ certificate_type = "letsencrypt"
 spark_worker_memory = "4G"
 spark_worker_cores  = "3"
 
-# Leave postgres_password unset to auto-generate securely via random_password.
-# postgres_password = ""
+# Leave postgres_password and dagster_ui_password unset to auto-generate securely via random_password
+# (retrieve Dagster UI password after apply via: terraform output -raw dagster_ui_password).
+# postgres_password   = ""
+# dagster_ui_username = "admin"
+# dagster_ui_password = ""

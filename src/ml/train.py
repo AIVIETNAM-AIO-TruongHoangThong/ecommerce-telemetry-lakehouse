@@ -195,18 +195,13 @@ def train_model(
 
     if "computed_session_id" in train_pool_df.columns:
         val_threshold = int(round(bounded_val_ratio * 10_000))
-        is_val_expr = (
-            F.pmod(
-                F.abs(F.xxhash64(F.col("computed_session_id"), F.lit(seed))),
-                F.lit(10_000),
-            )
-            < F.lit(val_threshold)
-        )
+        is_val_expr = F.pmod(
+            F.abs(F.xxhash64(F.col("computed_session_id"), F.lit(seed))),
+            F.lit(10_000),
+        ) < F.lit(val_threshold)
         selected_cols = [*cols, label_col]
         pool_with_flags = train_pool_df.withColumn("_is_val", is_val_expr).filter(
-            F.col("_is_val")
-            | (F.col(label_col) >= 1.0)
-            | (F.rand(seed) < F.lit(bounded_neg_frac))
+            F.col("_is_val") | (F.col(label_col) >= 1.0) | (F.rand(seed) < F.lit(bounded_neg_frac))
         )
         if weight_col:
             pool_with_flags = pool_with_flags.withColumn(

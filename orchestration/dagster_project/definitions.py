@@ -16,6 +16,24 @@ from orchestration.dagster_project.assets import (
     silver_events,
 )
 
+monthly_medallion_job = define_asset_job(
+    name="monthly_medallion_job",
+    selection=AssetSelection.assets(
+        raw_telemetry_file,
+        bronze_events,
+        silver_events,
+        gold_dbt_marts,
+    ),
+)
+
+ml_refresh_job = define_asset_job(
+    name="ml_training_and_oot_job",
+    selection=AssetSelection.assets(
+        gbt_conversion_model,
+        gold_session_predictions,
+    ),
+)
+
 maintenance_job = define_asset_job(
     name="weekly_iceberg_maintenance_job",
     selection=AssetSelection.assets(iceberg_table_maintenance),
@@ -24,15 +42,6 @@ maintenance_job = define_asset_job(
 weekly_maintenance_schedule = ScheduleDefinition(
     job=maintenance_job,
     cron_schedule="0 3 * * 0",  # Every Sunday at 03:00 UTC
-)
-
-ml_refresh_job = define_asset_job(
-    name="gold_and_ml_refresh_job",
-    selection=AssetSelection.assets(
-        gold_dbt_marts,
-        gbt_conversion_model,
-        gold_session_predictions,
-    ),
 )
 
 defs = Definitions(
@@ -45,6 +54,6 @@ defs = Definitions(
         gold_session_predictions,
         iceberg_table_maintenance,
     ],
-    jobs=[maintenance_job, ml_refresh_job],
+    jobs=[monthly_medallion_job, ml_refresh_job, maintenance_job],
     schedules=[weekly_maintenance_schedule],
 )

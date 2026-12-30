@@ -57,6 +57,19 @@ variable "dagster_domain" {
   default     = ""
 }
 
+variable "dagster_ui_username" {
+  description = "HTTP Basic Authentication username protecting the public Dagster Web UI."
+  type        = string
+  default     = "admin"
+}
+
+variable "dagster_ui_password" {
+  description = "HTTP Basic Authentication password protecting the public Dagster Web UI. Auto-generated securely if left null."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "trino_domain" {
   description = "Optional hostname routed via Traefik to trino Web UI (port 8080). Leave empty to keep Trino internal-only."
   type        = string

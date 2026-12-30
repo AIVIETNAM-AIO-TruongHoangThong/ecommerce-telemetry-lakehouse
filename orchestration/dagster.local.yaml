@@ -1,0 +1,6 @@
+# Local standalone fallback (SQLite) used when POSTGRES_PASSWORD is not configured.
+run_coordinator:
+  module: dagster._core.run_coordinator
+  class: QueuedRunCoordinator
+  config:
+    max_concurrent_runs: 1

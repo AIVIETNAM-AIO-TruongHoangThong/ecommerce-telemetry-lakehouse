@@ -29,7 +29,19 @@ if _spark_home and not _spark_home.startswith(sys.prefix) and not os.path.exists
 
 
 def _has_prebaked_iceberg_jars() -> bool:
-    return bool(glob.glob("/opt/spark/jars/iceberg-spark-runtime-*.jar"))
+    search_patterns = ["/opt/spark/jars/iceberg-spark-runtime-*.jar"]
+    try:
+        import pyspark
+
+        pyspark_jars = os.path.join(
+            os.path.dirname(os.path.abspath(pyspark.__file__)),
+            "jars",
+            "iceberg-spark-runtime-*.jar",
+        )
+        search_patterns.append(pyspark_jars)
+    except Exception:
+        pass
+    return any(glob.glob(pattern) for pattern in search_patterns)
 
 
 def get_spark_session(

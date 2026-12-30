@@ -7,55 +7,79 @@ models:
       - name: event_id
         description: "Deterministic surrogate key."
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
           - unique:
               config:
-                where: "event_timestamp >= timestamp '2020-04-30 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
+                where: "event_timestamp >= timestamp '{{ var(\"unique_day_start\", \"2020-04-30 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
       - name: event_timestamp
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
       - name: event_date
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
       - name: event_type
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
           - accepted_values:
               arguments:
                 values: ["view", "cart", "remove_from_cart", "purchase"]
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
       - name: user_id
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
       - name: computed_session_id
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
           - relationships:
               arguments:
                 to: ref('mart_ml_features')
                 field: computed_session_id
               config:
-                where: "event_timestamp >= timestamp '2020-04-01 00:00:00 UTC' and event_timestamp < timestamp '2020-05-01 00:00:00 UTC'"
+                where: "event_timestamp >= timestamp '{{ var(\"month_start\", \"2020-04-01 00:00:00 UTC\") }}' and event_timestamp < timestamp '{{ var(\"month_end\", \"2020-05-01 00:00:00 UTC\") }}'"
 
   - name: mart_ml_features
     description: "Session-level Gold Iceberg feature store consumed by Spark MLlib."
     columns:
       - name: computed_session_id
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"
           - unique:
               config:
-                where: "data_partition = '2020-04'"
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"
       - name: user_id
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"
       - name: is_purchased
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"
       - name: data_partition
         description: "YYYY-MM temporal partition used for OOT evaluation."
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"
       - name: session_duration_sec
         description: "Must be >= 0 (verified by tests/assert_valid_session_duration.sql)."
         tests:
-          - not_null
+          - not_null:
+              config:
+                where: "data_partition = '{{ var(\"target_month\", \"2020-04\") }}'"

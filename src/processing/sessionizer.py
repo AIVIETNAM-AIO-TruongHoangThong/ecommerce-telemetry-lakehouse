@@ -78,8 +78,7 @@ def filter_month_sargable(df: DataFrame, month: str) -> DataFrame:
     """
     start_utc, end_utc = month_to_utc_bounds(month)
     return df.filter(
-        (F.col("event_timestamp") >= F.lit(start_utc))
-        & (F.col("event_timestamp") < F.lit(end_utc))
+        (F.col("event_timestamp") >= F.lit(start_utc)) & (F.col("event_timestamp") < F.lit(end_utc))
     )
 
 

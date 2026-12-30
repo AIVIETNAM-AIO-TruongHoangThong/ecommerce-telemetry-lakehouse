@@ -7,6 +7,11 @@ resource "random_password" "postgres" {
   special = false
 }
 
+resource "random_password" "dagster_ui" {
+  length  = 20
+  special = false
+}
+
 locals {
   compose_env = {
     MINIO_ENDPOINT       = var.minio_endpoint
@@ -20,6 +25,8 @@ locals {
     AWS_REGION           = var.aws_region
     POSTGRES_USER        = var.postgres_user
     POSTGRES_PASSWORD    = coalesce(var.postgres_password, random_password.postgres.result)
+    DAGSTER_UI_USERNAME  = var.dagster_ui_username
+    DAGSTER_UI_PASSWORD  = coalesce(var.dagster_ui_password, random_password.dagster_ui.result)
     SPARK_WORKER_MEMORY  = var.spark_worker_memory
     SPARK_WORKER_CORES   = var.spark_worker_cores
     TRINO_USER           = var.trino_user
